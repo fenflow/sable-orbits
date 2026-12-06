@@ -34,7 +34,8 @@ final class TripFuel {
         if (station == null || station.orbiting == null || destination == null)
             return new Quote(List.of(), Component.literal("Route unavailable."));
         var topology = new FlightTopology(root.getLevel());
-        var installed = StationThrusters.installed(Flight.group(root, false, topology), topology);
+        var parts = Flight.group(root, false, topology);
+        var installed = StationThrusters.installed(parts, topology);
         var aligned = StationThrusters.alignedDirectional(installed);
         var engines = installed.stream().filter(thruster -> !thruster.directional() || aligned.contains(thruster))
             .map(StationThrusters.Thruster::engine).distinct().toList();
@@ -75,7 +76,7 @@ final class TripFuel {
                 default -> note = Component.literal("Fuel cost unavailable for an installed thruster.");
             }
         }
-        for (var row : MissileFuel.preview(root.getLevel(), missiles)) {
+        for (var row : MissileFuel.preview(root.getLevel(), parts, missiles)) {
             var resource = row.fluid() == null ? SOLID : new Resource(row.fluid().getDisplayName(), "mB");
             costs.add(resource, row.required(), row.available(), row.missing());
         }

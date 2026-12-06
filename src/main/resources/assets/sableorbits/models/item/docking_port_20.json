@@ -1,0 +1,9 @@
+{
+  "parent": "sableorbits:block/docking_port_20",
+  "transform": "identity",
+  "display": {
+    "gui": { "rotation": [30, 225, 0], "scale": [0.36, 0.36, 0.36] },
+    "ground": { "translation": [0, 3, 0], "scale": [0.18, 0.18, 0.18] },
+    "fixed": { "scale": [0.36, 0.36, 0.36] }
+  }
+}

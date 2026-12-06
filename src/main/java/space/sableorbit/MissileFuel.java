@@ -10,10 +10,13 @@ import com.hbm.inventory.fluid.FluidType;
 import com.hbm.inventory.fluid.tank.FluidTankNTM;
 import com.ntmspace.orbit.OrbitalStation;
 import com.ntmspace.orbit.Propulsion;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
@@ -76,7 +79,7 @@ public final class MissileFuel {
         public long available() { return tank.getFluidAvailable(fluid, pressure); }
         public void take(long amount) {
             tank.useUpFluid(fluid, pressure, amount);
-            if (tank instanceof net.minecraft.world.level.block.entity.BlockEntity tile) tile.setChanged();
+            if (tank instanceof BlockEntity tile) tile.setChanged();
         }
     }
 
@@ -91,7 +94,9 @@ public final class MissileFuel {
         var engines = station.engines().stream().filter(EngineTile.class::isInstance).map(EngineTile.class::cast)
             .sorted(Comparator.comparing(EngineTile::getBlockPos)).toList();
         if (engines.isEmpty()) return true;
-        var plan = new MissileFuel();
+        var owner = Hooks.travelRoot(level, station);
+        if (owner == null) return false;
+        var plan = new MissileFuel(Flight.group(owner));
         for (var engine : engines) {
             for (var buffer : buffers(engine)) {
                 long missing = plan.reserve(level, engine, buffer, engine.transferCost(), null);
@@ -115,9 +120,21 @@ public final class MissileFuel {
 
     private final Map<Source, Edge> debits = new LinkedHashMap<>();
     private final Node sink = new Node();
+    private final Set<ServerSubLevel> parts;
+
+    private MissileFuel(List<ServerSubLevel> parts) {
+        this.parts = Set.copyOf(parts);
+    }
 
     static List<Row> preview(ServerLevel level, Map<EngineTile, Integer> costs) {
-        var plan = new MissileFuel();
+        if (costs.isEmpty() || !(Sable.HELPER.getContaining(level, costs.keySet().iterator().next().getBlockPos()) instanceof ServerSubLevel part))
+            return List.of();
+        var root = Stations.root(part);
+        return preview(level, Flight.group(root == null ? part : root), costs);
+    }
+
+    static List<Row> preview(ServerLevel level, List<ServerSubLevel> parts, Map<EngineTile, Integer> costs) {
+        var plan = new MissileFuel(parts);
         var budgets = new LinkedHashMap<FluidType, Budget>();
         for (var engine : costs.keySet().stream().sorted(Comparator.comparing(EngineTile::getBlockPos)).toList()) {
             int cost = costs.get(engine);
@@ -170,7 +187,11 @@ public final class MissileFuel {
 
     private record Contact(BlockPos pos, Direction face) {}
 
-    private static Set<Source> connected(ServerLevel level, EngineTile engine, FluidType fluid, int pressure) {
+    private boolean ownContact(ServerLevel level, BlockPos pos) {
+        return Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel part && parts.contains(part);
+    }
+
+    private Set<Source> connected(ServerLevel level, EngineTile engine, FluidType fluid, int pressure) {
         var pending = new ArrayDeque<Contact>();
         for (var cell : engine.cells()) {
             if (!level.hasChunkAt(cell) || !(level.getBlockEntity(cell) instanceof EngineTile section)) continue;
@@ -186,7 +207,8 @@ public final class MissileFuel {
         while (!pending.isEmpty()) {
             var port = pending.removeFirst();
             var pos = port.pos();
-            if (!seen.add(port) || !level.hasChunkAt(pos)) continue;
+            // HBM ducts can link across hulls. Only the initiating station pays for departure.
+            if (!seen.add(port) || !ownContact(level, pos) || !level.hasChunkAt(pos)) continue;
             var tile = level.getBlockEntity(pos);
             if (graph != null && (tile instanceof IFluidPipeMK2 || level.getBlockState(pos).getBlock() instanceof BlockFluidDuct)) {
                 long key = pos.asLong();
@@ -204,7 +226,7 @@ public final class MissileFuel {
             if (port.face() == null) continue;
             if (tile instanceof FuselageTile section && section.isEnd(port.face())) {
                 var tank = section.master();
-                if (tank == null || !tank.canExport()) continue;
+                if (tank == null || !ownContact(level, tank.getBlockPos()) || !tank.canExport()) continue;
                 if (fluid == null && tank instanceof SolidFuselageTile magazine) sources.add(new Magazine(magazine));
                 if (fluid != null && !section.canConnect(fluid, com.hbm.lib.ForgeDirection.getOrientation(port.face()))) continue;
                 if ((fluid == null) != (tank instanceof SolidFuselageTile)) continue;
@@ -215,7 +237,8 @@ public final class MissileFuel {
             if (fluid == null || tile instanceof Propulsion) continue;
             var user = NativeContacts.fluidAt(level, pos, port.face(), fluid, CapRole.FLUID_OUT);
             if (user instanceof IFluidProviderMK2 provider && !(provider instanceof Propulsion)) {
-                sources.add(new Provider(provider, fluid, pressure));
+                if (!(provider instanceof BlockEntity owner) || ownContact(level, owner.getBlockPos()))
+                    sources.add(new Provider(provider, fluid, pressure));
             } else if (user == null && fluid.getFluid() != null && !(tile instanceof com.hbm.api.fluidmk2.IFluidUserMK2)
                     && level.getCapability(Capabilities.FluidHandler.BLOCK, pos, port.face()) instanceof FluidTank tank) {
                 sources.add(new ForgeTank(tank, fluid));

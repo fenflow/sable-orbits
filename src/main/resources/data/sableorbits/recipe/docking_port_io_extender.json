@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": ["CRC","IHI","CBC"],
+  "key": {"C":{"item":"minecraft:copper_ingot"},"R":{"item":"minecraft:redstone"},"I":{"item":"minecraft:iron_ingot"},"H":{"item":"minecraft:hopper"},"B":{"item":"minecraft:bucket"}},
+  "result": {"id":"sableorbits:docking_port_io_extender","count":1}
+}

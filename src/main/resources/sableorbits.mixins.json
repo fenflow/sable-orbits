@@ -3,9 +3,10 @@
   "package": "space.sableorbit.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": ["PlacementOutlineAccess", "AttitudeTurnMixin", "AttitudeCameraMixin", "AttitudeModelMixin", "AttitudeDebugMixin", "AttitudeDeckYawMixin", "AttitudePickMixin", "DeckObjectRenderMixin",
-    "EvaInputMixin", "EvaSwimModelMixin", "EquipmentKeyMixin", "EquipmentOptionsMixin",
+    "MapSkyAccess", "MapCelestialsAccess", "EvaInputMixin", "EvaSwimModelMixin", "EquipmentKeyMixin", "EquipmentOptionsMixin",
     "ParticleMotionMixin","ParticleDriftMixin","ParticleEmitterMixin", "StationExhaustMixin", "DeckCollisionMixin", "InterpolatorAccess", "EvaPositionMixin", "EvaSendMixin", "StaffLocksMixin", "OrbitCloudMixin", "OrbitHorizonMixin","BerthRenderMixin","DockPickMixin","DockDebugMixin"],
   "mixins": [
+    "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess",
     "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "AttitudeMovementMixin",
     "BodyGeometryMixin", "BodyCollisionMixin", "DeckTravelMixin", "DeckMoveControlMixin", "DeckNavigationMixin", "DeckPathBoundsMixin", "DeckBoatMixin", "SeatDismountMixin",
     "OrbitEntityMixin", "ServerAccess", "OrbitLevelLookupMixin", "ParkingUnloadsMixin", "VoidTerrainMixin", "StationAddressMixin", "EvaFrictionMixin", "EvaPlayerMixin", "EvaPacketMixin",
@@ -22,7 +23,7 @@
     "DockDummyMixin","RocketMixin",
     "PortMixin",
     "OrbitPhysicsMixin", "EmptyOrbitMixin", "OrbitSpeedMixin",
-    "AssemblerMixin",
+    "AssemblerMixin", "AeronauticsDockMixin",
     "LaunchPadMixin",
     "RocketTargetMixin",
     "EquipmentAccess"

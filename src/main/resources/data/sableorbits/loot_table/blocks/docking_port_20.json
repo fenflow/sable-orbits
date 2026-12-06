@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:block",
+  "pools": [{
+    "rolls": 1,
+    "entries": [{"type": "minecraft:item", "name": "sableorbits:docking_port_20"}],
+    "conditions": [
+      {"condition": "minecraft:block_state_property", "block": "sableorbits:docking_port_20", "properties": {"section": "0"}},
+      {"condition": "minecraft:survives_explosion"}
+    ]
+  }]
+}

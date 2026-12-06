@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "sableorbits:block/docking_port_io_extender"
+  }
+}

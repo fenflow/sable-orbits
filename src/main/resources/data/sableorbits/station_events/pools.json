@@ -1,0 +1,16 @@
+{
+  "kerbin": {
+    "orbital": ["sableorbits:station/loose_outpost"],
+    "falling": ["sableorbits:station/falling_outpost"]
+  },
+  "mun": {
+    "orbital": ["sableorbits:station/loose_outpost"]
+  },
+  "minmus": {
+    "orbital": ["sableorbits:station/loose_outpost"]
+  },
+  "duna": {
+    "orbital": ["sableorbits:station/loose_outpost"],
+    "falling": ["sableorbits:station/falling_outpost"]
+  }
+}

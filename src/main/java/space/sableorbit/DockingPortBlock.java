@@ -1,0 +1,283 @@
+package space.sableorbit;
+
+import com.hbm.sound.ModDoorSounds;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.MapCodec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.ryanhcode.sable.Sable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.material.PushReaction;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.neoforge.common.util.BlockSnapshot;
+import net.neoforged.neoforge.event.EventHooks;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+final class DockingPortBlock extends BaseEntityBlock {
+    static final DirectionProperty FACING = BlockStateProperties.FACING;
+    static final BooleanProperty POWERED = BlockStateProperties.POWERED;
+    static final IntegerProperty SECTION = IntegerProperty.create("section", 0, 3);
+    static final EnumProperty<Rotation> FOOTPRINT_ROTATION = RocketPlacement.FOOTPRINT_ROTATION;
+    private static final MapCodec<DockingPortBlock> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
+        Codec.intRange(10, 20).fieldOf("size").forGetter(DockingPortBlock::size), propertiesCodec()
+    ).apply(instance, DockingPortBlock::new));
+
+    private final int size;
+    private final Map<BlockState, VoxelShape> shapes = new IdentityHashMap<>();
+
+    DockingPortBlock(int size) {
+        this(size, Properties.of().strength(2.5F, 6).requiresCorrectToolForDrops().sound(SoundType.METAL)
+            .noOcclusion().pushReaction(PushReaction.BLOCK));
+    }
+
+    private DockingPortBlock(int size, Properties properties) {
+        super(properties);
+        this.size = size;
+        registerDefaultState(defaultBlockState().setValue(FACING, Direction.UP).setValue(POWERED, false)
+            .setValue(SECTION, 0).setValue(FOOTPRINT_ROTATION, Rotation.NONE));
+        for (var state : stateDefinition.getPossibleStates()) {
+            if (!state.getValue(POWERED)) shapes.put(state, shape(state));
+        }
+    }
+
+    private VoxelShape shape(BlockState state) {
+        var facing = state.getValue(FACING);
+        var axis = facing.getAxis();
+        double back = facing.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 0 : 8;
+        var diagonal = wide() ? sectionOffset(state, 3) : BlockPos.ZERO;
+        var offset = wide() ? sectionOffset(state, state.getValue(SECTION)) : BlockPos.ZERO;
+        double x = 8 + 8 * diagonal.getX() - 16 * offset.getX();
+        double y = 8 + 8 * diagonal.getY() - 16 * offset.getY();
+        double z = 8 + 8 * diagonal.getZ() - 16 * offset.getZ();
+        double u = axis == Direction.Axis.X ? y : x;
+        double v = axis == Direction.Axis.Z ? y : z;
+        double rim = size * .8;
+        double corner = rim / Math.sqrt(2);
+        if (!wide()) return portBox(axis, back, u, v, rim, rim);
+        // Keep every part of the circle in its own cell and leave the front half free for its mate.
+        return Shapes.or(portBox(axis, back, u, v, rim, corner), portBox(axis, back, u, v, corner, rim));
+    }
+
+    private static VoxelShape portBox(Direction.Axis axis, double back, double u, double v, double width, double height) {
+        double u0 = Math.max(0, u - width), u1 = Math.min(16, u + width);
+        double v0 = Math.max(0, v - height), v1 = Math.min(16, v + height);
+        return switch (axis) {
+            case X -> box(back, u0, v0, back + 8, u1, v1);
+            case Y -> box(u0, back, v0, u1, back + 8, v1);
+            case Z -> box(u0, v0, back, u1, v1, back + 8);
+        };
+    }
+
+    int size() { return size; }
+    boolean wide() { return size > 10; }
+
+    static BlockPos sectionOffset(BlockState state, int section) {
+        var facing = state.getValue(FACING);
+        var across = facing.getAxis().isVertical() ? Direction.EAST : facing.getClockWise();
+        var acrossOther = switch (facing) {
+            case UP -> Direction.SOUTH;
+            case DOWN -> Direction.NORTH;
+            default -> Direction.UP;
+        };
+        var offset = BlockPos.ZERO.relative(across, section & 1).relative(acrossOther, section >> 1);
+        return facing.getAxis().isVertical() ? offset.rotate(state.getValue(FOOTPRINT_ROTATION)) : offset;
+    }
+
+    List<BlockPos> cells(BlockPos master, BlockState state) {
+        return wide() ? List.of(master, master.offset(sectionOffset(state, 1)), master.offset(sectionOffset(state, 2)),
+            master.offset(sectionOffset(state, 3))) : List.of(master);
+    }
+
+    static Vec3 matingCenter(BlockPos master, BlockState state) {
+        return ((DockingPortBlock)state.getBlock()).wide()
+            ? master.getCenter().add(Vec3.atLowerCornerOf(sectionOffset(state, 3)).scale(.5)) : master.getCenter();
+    }
+
+    static DockingPortTile tileAt(Level level, BlockPos pos) {
+        if (!level.hasChunkAt(pos)) return null;
+        var state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof DockingPortBlock)) return null;
+        int section = state.getValue(SECTION);
+        var master = pos.subtract(sectionOffset(state, section));
+        return level.hasChunkAt(master) && level.getBlockEntity(master) instanceof DockingPortTile tile && !tile.isRemoved()
+            && tile.getBlockState().setValue(POWERED, false) == state.setValue(SECTION, 0).setValue(POWERED, false) ? tile : null;
+    }
+
+    @Override protected MapCodec<DockingPortBlock> codec() { return CODEC; }
+    @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
+    @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return shapes.get(state.setValue(POWERED, false));
+    }
+
+    @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(FACING, POWERED, SECTION, FOOTPRINT_ROTATION);
+    }
+
+    @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
+        return wide() ? null : defaultBlockState().setValue(FACING, context.getClickedFace());
+    }
+
+    @Override protected BlockState rotate(BlockState state, Rotation rotation) {
+        if (wide() && state.getValue(FACING).getAxis().isVertical()) {
+            return state.setValue(FOOTPRINT_ROTATION, state.getValue(FOOTPRINT_ROTATION).getRotated(rotation));
+        }
+        return state.setValue(FACING, rotation.rotate(state.getValue(FACING)));
+    }
+
+    @Override protected BlockState mirror(BlockState state, Mirror mirror) {
+        return rotate(state, mirror.getRotation(state.getValue(FACING)));
+    }
+
+    boolean place(ServerLevel level, Player player, RocketPlacement placement) {
+        var state = defaultBlockState().setValue(FACING, placement.facing());
+        var cells = placement.cells();
+        var snapshots = new ArrayList<BlockSnapshot>(cells.size());
+        int flags = UPDATE_KNOWN_SHAPE | UPDATE_INVISIBLE;
+        for (int index = 0; index < cells.size(); index++) {
+            var pos = cells.get(index);
+            var snapshot = BlockSnapshot.create(level.dimension(), level, pos, flags);
+            if (!level.setBlock(pos, state.setValue(SECTION, index), flags)) {
+                RocketPlacement.restore(snapshots);
+                return false;
+            }
+            snapshots.add(snapshot);
+        }
+        var eventSnapshots = new ArrayList<>(snapshots);
+        Collections.swap(eventSnapshots, 0, cells.indexOf(placement.contact()));
+        if (EventHooks.onMultiBlockPlace(player, eventSnapshots, placement.facing()) || !complete(level, placement.origin(), state)) {
+            RocketPlacement.restore(snapshots);
+            return false;
+        }
+        for (var snapshot : snapshots) {
+            var pos = snapshot.getPos();
+            level.markAndNotifyBlock(pos, level.getChunkAt(pos), snapshot.getState(), level.getBlockState(pos), UPDATE_ALL, UPDATE_LIMIT);
+        }
+        var contact = placement.contact();
+        var sound = state.getSoundType(level, contact, player);
+        level.playSound(null, contact, sound.getPlaceSound(), SoundSource.BLOCKS,
+            (sound.getVolume() + 1) / 2, sound.getPitch() * .8F);
+        level.gameEvent(GameEvent.BLOCK_PLACE, contact, GameEvent.Context.of(player, state));
+        return true;
+    }
+
+    boolean complete(Level level, BlockPos master, BlockState state) {
+        var cells = cells(master, state);
+        var unpowered = state.setValue(POWERED, false);
+        for (int index = 0; index < cells.size(); index++) {
+            var pos = cells.get(index);
+            if (!level.hasChunkAt(pos)) return false;
+            var current = level.getBlockState(pos);
+            if (!current.is(this) || current.setValue(POWERED, false) != unpowered.setValue(SECTION, index)) return false;
+        }
+        return true;
+    }
+
+    @Override protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moving) {
+        super.onPlace(state, level, pos, previous, moving);
+        if (!previous.is(this) && level instanceof ServerLevel server) server.scheduleTick(pos, this, 1);
+    }
+
+    @Override protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor, BlockPos from, boolean moving) {
+        if (!(level instanceof ServerLevel server)) return;
+        var tile = tileAt(level, pos);
+        if (tile != null) refreshPower(server, tile.getBlockPos(), tile.getBlockState());
+    }
+
+    @Override protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        int section = state.getValue(SECTION);
+        var master = pos.subtract(sectionOffset(state, section));
+        if (wide()) {
+            for (var cell : cells(master, state)) {
+                if (!level.hasChunkAt(cell)) {
+                    level.scheduleTick(pos, this, 20);
+                    return;
+                }
+            }
+            if (!complete(level, master, state)) {
+                level.removeBlock(pos, false);
+                return;
+            }
+        }
+        if (section == 0) refreshPower(level, pos, state);
+    }
+
+    private void refreshPower(ServerLevel level, BlockPos pos, BlockState state) {
+        boolean powered = (!wide() || complete(level, pos, state)) && cells(pos, state).stream().anyMatch(level::hasNeighborSignal);
+        if (powered == state.getValue(POWERED) || !level.setBlock(pos, state.setValue(POWERED, powered), UPDATE_CLIENTS)) return;
+        if (powered) {
+            var center = Sable.HELPER.projectOutOfSubLevel(level, matingCenter(pos, state));
+            level.playSound(null, center.x, center.y, center.z, ModDoorSounds.SLIDING_SEAL_OPEN.get(), SoundSource.BLOCKS, 1, 1);
+        } else if (level.getBlockEntity(pos) instanceof DockingPortTile port) {
+            port.powerChanged();
+        }
+    }
+
+    @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
+        if (level instanceof ServerLevel server && !moving && !next.is(this)) {
+            int section = state.getValue(SECTION);
+            var master = pos.subtract(sectionOffset(state, section));
+            if (server.hasChunkAt(master) && server.getBlockEntity(master) instanceof DockingPortTile port
+                    && port.getBlockState().setValue(POWERED, false) == state.setValue(SECTION, 0).setValue(POWERED, false)) {
+                port.disconnect();
+                if (wide() && section != 0) refreshPower(server, master, port.getBlockState());
+            }
+            if (wide()) for (var cell : cells(master, state)) {
+                if (!cell.equals(pos) && server.hasChunkAt(cell) && server.getBlockState(cell).is(this)) server.scheduleTick(cell, this, 1);
+            }
+        }
+        super.onRemove(state, level, pos, next, moving);
+    }
+
+    @Override public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
+        if (wide() && level instanceof ServerLevel server) {
+            var master = pos.subtract(sectionOffset(state, state.getValue(SECTION)));
+            if (complete(server, master, state)) {
+                if (!pos.equals(master) && !player.isCreative() && player.hasCorrectToolForDrops(state)) {
+                    popResource(server, pos, new ItemStack(this));
+                }
+                for (var cell : cells(master, state)) if (!cell.equals(pos)) server.removeBlock(cell, false);
+            }
+        }
+        return super.playerWillDestroy(level, pos, state, player);
+    }
+
+    @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new DockingPortTile(pos, state); }
+
+    @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+        return level.isClientSide || state.getValue(SECTION) != 0 ? null
+            : createTickerHelper(type, DockingPorts.PORT_ENTITY.get(), DockingPortTile::serverTick);
+    }
+}

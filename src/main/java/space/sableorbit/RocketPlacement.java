@@ -70,6 +70,24 @@ record RocketPlacement(BlockPos origin, BlockPos contact, Direction facing, List
         return new RocketPlacement(origin, contact, face, cells, valid);
     }
 
+    static RocketPlacement dock(DockingPortBlock block, UseOnContext use) {
+        var context = new BlockPlaceContext(use);
+        var level = use.getLevel();
+        var contact = context.getClickedPos();
+        var face = context.getClickedFace();
+        var state = block.defaultBlockState().setValue(DockingPortBlock.FACING, face);
+        var corner = wheelOrigin(use, contact);
+        var diagonal = DockingPortBlock.sectionOffset(state, 3);
+        var master = corner.offset(-Math.min(0, diagonal.getX()), -Math.min(0, diagonal.getY()), -Math.min(0, diagonal.getZ()));
+        var cells = block.cells(master, state);
+        var collision = CollisionContext.of(use.getPlayer());
+        boolean valid = cells.contains(contact) && canPlace(context, use.getClickedPos(), cells);
+        for (int index = 0; valid && index < cells.size(); index++) {
+            valid = level.isUnobstructed(state.setValue(DockingPortBlock.SECTION, index), cells.get(index), collision);
+        }
+        return new RocketPlacement(master, contact, face, cells, valid);
+    }
+
     private static BlockPos wheelOrigin(UseOnContext use, BlockPos contact) {
         var face = use.getClickedFace();
         var axis = face.getAxis();

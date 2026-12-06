@@ -10,6 +10,7 @@ import dev.golem.core.render.*;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -28,13 +29,17 @@ final class RocketPlacementOutline {
 
     static void init() {
         WorldEffects.onBegin(RocketPlacementOutline::submit);
-        BlockOutlines.suppressWhen(() -> wheelHand(Minecraft.getInstance()) != null || held(Minecraft.getInstance()) != null);
+        BlockOutlines.suppressWhen(() -> footprintHand(Minecraft.getInstance()) != null || held(Minecraft.getInstance()) != null);
     }
 
-    private static InteractionHand wheelHand(Minecraft client) {
+    private static boolean hasFootprint(ItemStack stack) {
+        return ReactionWheelBlock.wideWheel(stack) != null || DockingPorts.widePort(stack) != null;
+    }
+
+    private static InteractionHand footprintHand(Minecraft client) {
         if (client.player == null) return null;
-        if (ReactionWheelBlock.wideWheel(client.player.getMainHandItem()) != null) return InteractionHand.MAIN_HAND;
-        if (held(client) == null && ReactionWheelBlock.wideWheel(client.player.getOffhandItem()) != null) return InteractionHand.OFF_HAND;
+        if (hasFootprint(client.player.getMainHandItem())) return InteractionHand.MAIN_HAND;
+        if (held(client) == null && hasFootprint(client.player.getOffhandItem())) return InteractionHand.OFF_HAND;
         return null;
     }
 
@@ -42,11 +47,13 @@ final class RocketPlacementOutline {
         var client = Minecraft.getInstance();
         if (client.player == null || client.options.hideGui || client.level == null || client.getCameraEntity() != client.player
             || !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
-        var wheelHand = wheelHand(client);
+        var hand = footprintHand(client);
         RocketPlacement placement;
-        if (wheelHand != null) {
-            var wheel = ReactionWheelBlock.wideWheel(client.player.getItemInHand(wheelHand));
-            placement = RocketPlacement.wheel(wheel, new UseOnContext(client.player, wheelHand, hit));
+        if (hand != null) {
+            var stack = client.player.getItemInHand(hand);
+            var use = new UseOnContext(client.player, hand, hit);
+            var port = DockingPorts.widePort(stack);
+            placement = port == null ? RocketPlacement.wheel(ReactionWheelBlock.wideWheel(stack), use) : RocketPlacement.dock(port, use);
         } else {
             var part = held(client);
             if (part == null) return;

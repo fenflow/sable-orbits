@@ -15,8 +15,10 @@ public class SableOrbits {
     public SableOrbits(net.neoforged.bus.api.IEventBus bus) {
         ConsoleMenus.MENUS.register(bus);
         BasicStationComputer.register(bus);
+        FallingStations.register(bus);
         Engines.register(bus);
         Fuselages.register(bus);
+        DockingPorts.register(bus);
         Attitude.register(bus);
         GravityFrame.register(bus);
         LegacyCrew.register();
@@ -25,22 +27,31 @@ public class SableOrbits {
         bus.addListener(Boarding::register);
         bus.addListener(EvaMove::register);
         bus.addListener(PinMenu.Submit::register);
+        bus.addListener(PinMenu.Rename::register);
+        bus.addListener(ConsoleTarget::register);
+        NeoForge.EVENT_BUS.addListener(StationStructures::register);
+        NeoForge.EVENT_BUS.addListener(LooseStations::loggedOut);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent e) ->
+            e.getServer().getPlayerList().getPlayers().forEach(LooseStations::remember));
         NeoForge.EVENT_BUS.addListener(StationAccess::placed);
         Stations.initialize();
         NeoForge.EVENT_BUS.addListener(Attitude::tick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) -> {
+            LooseStations.tick(e.getServer());
             StationLife.tick(e.getServer());
             OrbitSpaces.drainRetirements(e.getServer());
         });
         NeoForge.EVENT_BUS.addListener(StationCommand::register);
         NeoForge.EVENT_BUS.addListener(Engines::place);
         NeoForge.EVENT_BUS.addListener(ReactionWheelBlock::place);
+        NeoForge.EVENT_BUS.addListener(DockingPorts::place);
         NeoForge.EVENT_BUS.addListener(Fuselages::place);
         NeoForge.EVENT_BUS.addListener(Fuselages::tooltip);
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> OrbitSpaces.restore(e.getServer()));
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent e) -> {
             if (e.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
                 Stations.forgetSky(player);
+                LooseStations.forget(player);
                 LegacyCrew.forget(player);
                 Boarding.forget(player);
                 Spacewalk.forget(player);
@@ -55,7 +66,10 @@ public class SableOrbits {
             }
         });
         NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post e) -> {
-            if (e.getLevel() instanceof ServerLevel level) Stations.tick(level);
+            if (e.getLevel() instanceof ServerLevel level) {
+                Stations.tick(level);
+                FallingStations.tick(level);
+            }
         });
         NeoForge.EVENT_BUS.addListener((LivingIncomingDamageEvent e) -> {
             if (e.getEntity() instanceof Player p && Orbit.inOrbit(p.level()) && e.getSource().is(DamageTypes.FELL_OUT_OF_WORLD)) e.setCanceled(true);

@@ -15,7 +15,7 @@ import java.util.concurrent.CompletableFuture;
 
 public final class StationLife {
     private static final List<String> ROOT_STATE = List.of("owner", StationAccess.KEY, "decay", "guests", "host",
-        "publicVisit", "guestLeave", "hostLeave");
+        "publicVisit", "guestLeave", "hostLeave", LooseStations.EXPIRES, DockedTravel.KEY, "cruiseTicks");
 
     public static final class AddressSpaceFull extends IllegalStateException {
         public AddressSpaceFull() { super("All station addresses are occupied"); }
@@ -122,6 +122,7 @@ public final class StationLife {
         var candidates=List.copyOf(nativeData.getStations());
         var present=new HashSet<String>();
         var promoted = new HashMap<UUID, UUID>();
+        var expiring = new ArrayList<ServerSubLevel>();
         boolean ready=true;
         for(var level:java.util.stream.StreamSupport.stream(server.getAllLevels().spliterator(),false).toList()) {
             if (!OrbitSpaces.isolated(level)) continue;
@@ -172,7 +173,7 @@ public final class StationLife {
                             m.putUUID("root",part.getUniqueId());
                     }
                     root=part;
-                    for(var key:List.of("guests","requests","host","publicVisit","guestLeave","hostLeave","decay")) t.remove(key);
+                    for(var key:List.of("guests","requests","host","publicVisit","guestLeave","hostLeave","decay",DockedTravel.KEY)) t.remove(key);
                     t.remove(StationAccess.KEY);
                     checks.invalidateGroups();
                     if(!computer(checks.parts(part), checks.topology())) t.putLong("expires",server.overworld().getGameTime()+6000);
@@ -198,7 +199,8 @@ public final class StationLife {
                     root=part;
                     checks.invalidateGroups();
                 }
-                if(root!=part && root.logicalPose().position().distanceSquared(part.logicalPose().position())>250*250
+                if(root!=part && !Stations.info(root).contains(LooseStations.EXPIRES)
+                    && root.logicalPose().position().distanceSquared(part.logicalPose().position())>250*250
                     && !checks.parts(root).contains(part)
                     && HullDistance.closest(checks.hull(root), checks.hull(part), Vec3.ZERO, 250) == null) {
                     if (split(part, root, checks)) checks.invalidateTopology();
@@ -223,6 +225,10 @@ public final class StationLife {
                     t.remove("needsHome");
                 }
                 remember(root,t);
+                if (t.contains(LooseStations.EXPIRES) && server.overworld().getGameTime() >= t.getLong(LooseStations.EXPIRES)) {
+                    expiring.add(root);
+                    continue;
+                }
                 if(t.contains("expires")) {
                     var physical=Flight.group(root, true, checks.topology());
                     var receiver=physical.stream().map(Stations::root).filter(Objects::nonNull).filter(other->
@@ -246,6 +252,7 @@ public final class StationLife {
         // ends of a visit can lose a root together.
         if (!promoted.isEmpty()) for (var peer : Rendezvous.stations(server)) {
             var tag = Stations.info(peer);
+            DockedTravel.promoteLeader(peer, promoted);
             if (tag.hasUUID("host") && promoted.containsKey(tag.getUUID("host")))
                 tag.putUUID("host", promoted.get(tag.getUUID("host")));
             var members = tag.getCompound("guests");
@@ -257,6 +264,8 @@ public final class StationLife {
             }
             remember(peer, tag);
         }
+        // Resolve any split plots and simultaneous guest-root replacements before destroying an event hull.
+        expiring.forEach(LooseStations::expire);
         if(!ready) return;
         for(var st:candidates) {
             var k=key(st.dX,st.dZ);
@@ -360,7 +369,7 @@ public final class StationLife {
         var station=data.addStation(addr[0],addr[1],body);
         station.name=(equipped?"Station ":"Space debris ")+addr[0]+", "+addr[1];station.hasStation=true;
         var t=original.copy();
-        for(var k:List.of("guests","requests","host","publicVisit","guestLeave","hostLeave","decay","expires","detachedBody","needsHome")) t.remove(k);
+        for(var k:List.of("guests","requests","host","publicVisit","guestLeave","hostLeave","decay","expires","detachedBody","needsHome",DockedTravel.KEY)) t.remove(k);
         t.putUUID("root",part.getUniqueId());t.putInt("x",addr[0]);t.putInt("z",addr[1]);t.remove(StationAccess.KEY);
         if(!equipped)t.putLong("expires",server.overworld().getGameTime()+6000);
         for(var s:moved)Stations.set(s,t.copy());

@@ -1,1 +1,15 @@
-{"replace":false,"values":["sableorbits:reaction_wheel","sableorbits:reaction_wheel_15","sableorbits:reaction_wheel_20","sableorbits:rocket_engine","sableorbits:rocket_fuselage","sableorbits:basic_station_computer"]}
+{
+  "replace": false,
+  "values": [
+    "sableorbits:reaction_wheel",
+    "sableorbits:reaction_wheel_15",
+    "sableorbits:reaction_wheel_20",
+    "sableorbits:rocket_engine",
+    "sableorbits:rocket_fuselage",
+    "sableorbits:basic_station_computer",
+    "sableorbits:docking_port_10",
+    "sableorbits:docking_port_15",
+    "sableorbits:docking_port_20",
+    "sableorbits:docking_port_io_extender"
+  ]
+}

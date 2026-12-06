@@ -1,0 +1,9 @@
+newmtl Port
+Ka 0 0 0
+Kd 0.8 0.8 0.8
+map_Kd #port
+
+newmtl Indicator
+Ka 1 1 1
+Kd 1 1 1
+map_Kd sableorbits:block/docking_port_indicator

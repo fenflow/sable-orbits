@@ -10,6 +10,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.client.gui.components.Tooltip;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -17,16 +19,25 @@ import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import java.util.*;
 
 @EventBusSubscriber(modid="sableorbits",value=Dist.CLIENT,bus=EventBusSubscriber.Bus.MOD)
-public final class ConsoleScreen extends AbstractContainerScreen<ChestMenu> {
+public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventory> {
     private final Map<Integer,Button> controls = new HashMap<>();
     private final List<String> rows = new ArrayList<>();
     private List<String> previous = List.of();
     private boolean flight;
+    private final StationOrbitMap map = new StationOrbitMap();
+    private final Map<StationOrbitMap.Contact,Button> contactButtons = new LinkedHashMap<>();
+    private List<StationOrbitMap.Contact> directoryRows = List.of();
+    private CustomData mapData = CustomData.EMPTY;
+    private boolean directory;
+    private int mapPage;
+    private Button mapAction;
+    private int activeTab;
+    private static final int ROWS = 4;
     private ItemLore fuelLore = ItemLore.EMPTY;
     private List<List<FormattedCharSequence>> fuelPages = List.of();
     private int fuelPage;
     private Button previousFuelPage, nextFuelPage;
-    public ConsoleScreen(ChestMenu menu,Inventory inventory,Component title) {
+    public ConsoleScreen(ConsoleInventory menu,Inventory inventory,Component title) {
         super(menu,inventory,title);
         imageWidth = 360;
         imageHeight = 224;
@@ -67,21 +78,32 @@ public final class ConsoleScreen extends AbstractContainerScreen<ChestMenu> {
         for (int i=0;i<54;i++) snapshot.add(label(i));
         var preview = menu.getSlot(Console.FUEL_PREVIEW).getItem();
         var lore = preview.getOrDefault(DataComponents.LORE, ItemLore.EMPTY);
-        if (snapshot.equals(previous) && fuelLore.equals(lore)) return;
+        var data = menu.getSlot(Console.MAP).getItem().getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY);
+        if (snapshot.equals(previous) && fuelLore.equals(lore) && data.equals(mapData)) return;
         if (previous.isEmpty() || !snapshot.get(Console.FUEL_PREVIEW).equals(previous.get(Console.FUEL_PREVIEW))) fuelPage = 0;
         fuelLore = lore;
         fuelPages = paginateFuel(lore);
         fuelPage = Math.min(fuelPage, lastFuelPage());
         clearWidgets();
         previous = snapshot;
-        controls.clear(); rows.clear();
-        flight = menu.getSlot(19).getItem().is(Items.WRITABLE_BOOK);
+        controls.clear(); rows.clear(); contactButtons.clear(); mapAction = null;
+        flight = menu.flightTab();
+        mapData = data;
+        directory = !data.isEmpty();
+        var directoryTag = data.copyTag();
+        map.update(directoryTag);
+        activeTab = flight ? 0 : directory ? directoryTag.getInt("tab") : 3;
+        directoryRows = map.contacts().stream().sorted(Comparator
+            .comparingInt((StationOrbitMap.Contact c) -> activeTab == 2 && c.leave() ? -1 : c.own() ? 0 : 1)
+            .thenComparing(StationOrbitMap.Contact::name, String.CASE_INSENSITIVE_ORDER)).toList();
+        if (!directory) mapPage = 0;
         int tabWidth = (imageWidth-16)/5;
         button(0,8,17,tabWidth-2,"Flight");
         button(1,8+tabWidth,17,tabWidth-2,"Stations");
         button(2,8+2*tabWidth,17,tabWidth-2,"Rendezvous");
         button(3,8+3*tabWidth,17,tabWidth-2,"Team");
         if (!label(4).isEmpty()) button(4,8+4*tabWidth,17,tabWidth-2,"Access");
+        controls.get(activeTab).setFGColor(0x71e3e3);
         if (flight) {
             button(19,8,57,94,"Write station disk");
             button(20,104,57,64,"Land at disk");
@@ -90,6 +112,27 @@ public final class ConsoleScreen extends AbstractContainerScreen<ChestMenu> {
                 previousFuelPage = fuelPageButton(180, "Back", -1);
                 nextFuelPage = fuelPageButton(imageWidth-52, "Next", 1);
                 updateFuelPageButtons();
+            }
+        } else if (directory) {
+            map.bounds(leftPos+174, topPos+35, imageWidth-180, 182);
+            mapPage = Math.clamp(mapPage, 0, Math.max(0,(directoryRows.size()-1)/ROWS));
+            for (int i=mapPage*ROWS; i<Math.min(directoryRows.size(), (mapPage+1)*ROWS); i++) {
+                var contact = directoryRows.get(i);
+                var row = Button.builder(Component.literal(contact.name()), b -> selectContact(contact))
+                    .bounds(leftPos+8,topPos+46+(i%ROWS)*16,159,15)
+                    .tooltip(Tooltip.create(Component.literal(contact.name() + " · " + contact.action()))).build();
+                contactButtons.put(contact,addRenderableWidget(row));
+            }
+            if (directoryRows.size()>ROWS) {
+                mapPageButton(8, "Back", -1).active = mapPage>0;
+                mapPageButton(120, "Next", 1).active = (mapPage+1)*ROWS<directoryRows.size();
+            }
+            if (map.selected()!=null) {
+                mapAction = addRenderableWidget(Button.builder(Component.empty(),b -> {
+                    var station = map.selected();
+                    if (station != null && station.enabled()) ConsoleTarget.send(menu.containerId,station.id(),station.leave());
+                }).size(80,15).build());
+                updateSelection();
             }
         } else {
             for (int i=0;i<5;i++) {
@@ -104,6 +147,49 @@ public final class ConsoleScreen extends AbstractContainerScreen<ChestMenu> {
             if (!label(45).isEmpty()) button(45,imageWidth-116,125,50,"Back");
             if (!label(53).isEmpty()) button(53,imageWidth-62,125,54,"Next");
         }
+    }
+    private Button mapPageButton(int x, String caption, int step) {
+        return addRenderableWidget(Button.builder(Component.literal(caption), b -> {
+            mapPage += step;
+            previous = List.of();
+            rebuild();
+        }).bounds(leftPos+x, topPos+112, 47, 14).build());
+    }
+    private void selectContact(StationOrbitMap.Contact contact) {
+        map.select(contact);
+        int page = directoryRows.indexOf(contact)/ROWS;
+        if (page != mapPage) {
+            mapPage = page;
+            previous = List.of();
+            rebuild();
+        } else updateSelection();
+    }
+    private void updateSelection() {
+        var selected = map.selected();
+        if (selected == null || mapAction == null) return;
+        contactButtons.forEach((contact,b) -> b.setFGColor(contact.equals(selected) ? 0x71e3e3 : 0xffffff));
+        mapAction.setMessage(Component.literal(selected.action()));
+        mapAction.setTooltip(Tooltip.create(Component.literal(selected.name() + " · " + selected.action())));
+        mapAction.active = selected.enabled() && !selected.own();
+        positionMapAction();
+    }
+    private void positionMapAction() {
+        int w = map.cardWidth(font);
+        var box = map.popup(w);
+        mapAction.visible = box != null;
+        if (box == null) return;
+        mapAction.setWidth(w-4);
+        mapAction.setPosition(box.x()+2,box.y()+12);
+    }
+    @Override public boolean mouseClicked(double x, double y, int button) {
+        if (directory && button == 0 && (mapAction == null || !mapAction.isMouseOver(x,y))) {
+            var hit = map.pick(x,y);
+            if (hit != null) {
+                selectContact(hit);
+                return true;
+            }
+        }
+        return super.mouseClicked(x,y,button);
     }
     private List<List<FormattedCharSequence>> paginateFuel(ItemLore lore) {
         if (lore.lines().isEmpty()) return List.of();
@@ -137,21 +223,21 @@ public final class ConsoleScreen extends AbstractContainerScreen<ChestMenu> {
         previousFuelPage.active = fuelPage > 0;
         nextFuelPage.active = fuelPage < lastFuelPage();
     }
-    private boolean visibleSlot(Slot s) { return s.index >= 54 || (flight && s.index == 10); }
     @Override protected void slotClicked(Slot slot, int slotId, int mouseButton, ClickType clickType) {
-        if (slot == null || visibleSlot(slot)) super.slotClicked(slot,slotId,mouseButton,clickType);
-    }
-    @Override protected void renderSlot(GuiGraphics g, Slot s) { if (visibleSlot(s)) super.renderSlot(g,s); }
-    @Override protected void renderSlotHighlight(GuiGraphics g,Slot s,int x,int y,float t) {
-        if (visibleSlot(s)) super.renderSlotHighlight(g,s,x,y,t);
+        super.slotClicked(slot,slotId,mouseButton,clickType);
     }
     @Override protected void renderBg(GuiGraphics g,float t,int mx,int my) {
         int x=leftPos,y=topPos;
         g.fill(x-1,y-1,x+imageWidth+1,y+imageHeight+1,0xff758696);
         g.fill(x,y,x+imageWidth,y+imageHeight,0xff202934);
-        g.fill(x+5,y+34,x+(flight ? 171 : imageWidth-5),y+125,0xff111920);
+        g.fill(x+5,y+34,x+(flight || directory ? 171 : imageWidth-5),y+127,0xff111920);
         if (flight && !fuelPages.isEmpty()) g.fill(x+174,y+34,x+imageWidth-5,y+218,0xff111920);
-        for (var s : menu.slots) if (visibleSlot(s)) {
+        if (directory) {
+            g.fill(x+173,y+34,x+imageWidth-5,y+218,0xff455866);
+            map.draw(g,font,minecraft.level.getGameTime()+t,mx,my);
+            if (mapAction != null) positionMapAction();
+        }
+        for (var s : menu.slots) if (s.isActive()) {
             g.fill(x+s.x-1,y+s.y-1,x+s.x+17,y+s.y+17,0xff617280);
             g.fill(x+s.x,y+s.y,x+s.x+16,y+s.y+16,0xff293540);
         }
@@ -173,15 +259,19 @@ public final class ConsoleScreen extends AbstractContainerScreen<ChestMenu> {
                     g.drawCenteredString(font,count,(174+imageWidth-5)/2,202,0xffbacbd6);
                 }
             }
+        } else if (directory) {
+            g.drawString(font,activeTab == 2 ? "Rendezvous contacts" : "Stations in orbit",9,36,0xffbacbd6,false);
+            if (directoryRows.size()>ROWS) g.drawCenteredString(font,
+                (mapPage+1) + "/" + ((directoryRows.size()+ROWS-1)/ROWS),88,115,0xffbacbd6);
         } else {
             for (int i=0;i<rows.size();i++) g.drawString(font,font.plainSubstrByWidth(rows.get(i),154),10,40+17*i,0xffe3ebee,false);
-            if (rows.isEmpty()) g.drawString(font,"No stations listed in this orbit.",10,43,0xffb9cad3,false);
+            if (rows.isEmpty()) g.drawString(font,"No team members listed.",10,43,0xffb9cad3,false);
         }
         g.drawString(font,playerInventoryTitle,8,128,0xffb9cad3,false);
     }
     @Override public void render(GuiGraphics g,int mx,int my,float t) {
         super.render(g,mx,my,t);
-        if (hoveredSlot != null && visibleSlot(hoveredSlot)) renderTooltip(g,mx,my);
+        renderTooltip(g,mx,my);
     }
 }
 

@@ -127,6 +127,11 @@ final class Flight {
 
     static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, ServerLevel target, Vec3 offset,
                                         Collection<ServerPlayer> standingBeforeAssembly) {
+        return transfer(parts, target, offset, standingBeforeAssembly, false);
+    }
+
+    static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, ServerLevel target, Vec3 offset,
+                                        Collection<ServerPlayer> standingBeforeAssembly, boolean dockedReturn) {
         var origin = parts.getFirst().getLevel();
         var destination = SubLevelContainer.getContainer(target);
         var source = SubLevelContainer.getContainer(origin);
@@ -146,12 +151,18 @@ final class Flight {
         var wireLinks = WIRES ? ShipWires.onboard(origin,members) : java.util.List.<ShipWires.Link>of();
         var originals = new LinkedHashSet<Entity>();
         for (var entity : origin.getAllEntities()) {
+            var deck = Sable.HELPER.getTrackingOrVehicleSubLevel(entity);
+            // Adjacent decks can both satisfy the standing tolerance when a dock releases.
+            // Keep the other station's tracked crew even if a departing deck is also nearby.
+            boolean otherDeck = dockedReturn && deck instanceof ServerSubLevel other && !members.contains(other)
+                && Stations.root(other) != null;
             if (members.contains(Sable.HELPER.getContaining(entity))
-                    || members.contains(Sable.HELPER.getTrackingOrVehicleSubLevel(entity))
+                    || members.contains(deck)
                     || standing.contains(entity)
-                    || (entity instanceof ServerPlayer p && p.containerMenu instanceof Console menu && menu.controls(members))
-                    || (entity instanceof ServerPlayer p && p.containerMenu instanceof PinMenu menu && parts.stream().anyMatch(part -> menu.controls(p, part)))
-                    || (entity instanceof ServerPlayer p && onDeck(p,parts,standingTolerance))
+                    || (!otherDeck && entity instanceof ServerPlayer p && (
+                        (p.containerMenu instanceof Console menu && menu.controls(members))
+                            || (p.containerMenu instanceof PinMenu pinMenu && parts.stream().anyMatch(part -> pinMenu.controls(p, part)))
+                            || onDeck(p,parts,standingTolerance)))
                     || (entity.getPersistentData().hasUUID("sableorbits_berth") && memberIds.contains(entity.getPersistentData().getUUID("sableorbits_berth")))) {
                 var root = entity.getRootVehicle();
                 if (originals.add(root)) root.getIndirectPassengers().forEach(originals::add);
@@ -284,7 +295,9 @@ final class Flight {
             } else entity.discard();
         }
         if (WIRES) ShipWires.clear(origin,wireLinks);
-        for (var part : parts) {
+        for (int index = 0; index < parts.size(); index++) {
+            var part = parts.get(index);
+            DockLatches.finishTransfer(part, loaded.get(index), memberIds);
             StationMachines.depart(part);
             source.removeSubLevel(part, SubLevelRemovalReason.REMOVED);
         }

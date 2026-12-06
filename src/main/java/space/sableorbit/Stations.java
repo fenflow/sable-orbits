@@ -60,22 +60,26 @@ final class Stations {
         }
         if (level.dimension().equals(Orbit.ORBIT)) Hooks.migrateLoaded(level);
         if (OrbitSpaces.isolated(level)) {
-            for (var part : loaded(level)) if (root(part) == part) {
+            var plots = loaded(level);
+            OrbitalStation phaseChange = null;
+            for (var part : plots) if (!part.isRemoved() && root(part) == part && !DockedTravel.passenger(part)) {
                 var station = nativeStation(part);
                 if (station != null && station.state != OrbitalStation.StationState.ORBIT) {
                     var phase = station.state;
                     boolean starting = station.stateTimer == 0;
                     station.update(level);
-                    // A travelling station occupies its own dimension.
-                    if (starting || phase != station.state)
-                        for (var player : level.players()) sendSky(player,station);
+                    if (starting || phase != station.state) phaseChange = station;
                 }
             }
-        }
-        if (OrbitSpaces.isolated(level)) {
+            DockedTravel.tick(level, plots);
+            if (phaseChange != null) {
+                for (var player : level.players()) {
+                    var current = stationForSky(player, closestPlot(player, plots).plot());
+                    sendSky(player, current == null ? phaseChange : current);
+                }
+            }
             int phase = Math.floorMod(level.dimension().location().hashCode(), 20);
             if (Math.floorMod(level.getGameTime(), 20) != phase) return;
-            var plots = loaded(level);
             for (var part : plots) if (!part.isRemoved()) StationMachines.restore(part);
             var checks = new Rendezvous.DistanceChecks(level);
             for (var part : plots) if (!part.isRemoved() && root(part) == part) tickStation(part, checks);
@@ -141,6 +145,7 @@ final class Stations {
         tag.putUUID("owner", old.hasUUID("owner") ? old.getUUID("owner") : crew.getFirst().getUUID());
         var access = returning && old.contains(StationAccess.KEY) ? old.getCompound(StationAccess.KEY) : StationAccess.earliest(moved);
         if (access != null) {
+            if (PinMenu.validName(access.getString("name"))) station.name = access.getString("name");
             tag.put(StationAccess.KEY, access.copy());
             StationAccess.claim(tag, tag.getUUID("owner"), origin.getGameTime());
         }
@@ -180,7 +185,7 @@ final class Stations {
             StationAccess.adoptComputer(root, parts);
         if (equipped && StationAccess.configured(tag.getCompound(StationAccess.KEY))) {
             tag.remove("decay");
-        } else if (!tag.contains("expires")) {
+        } else if (!tag.contains("expires") && !tag.contains(LooseStations.EXPIRES)) {
             int elapsed = Math.min(300, tag.getInt("decay") + 1);
             tag.putInt("decay", elapsed);
             for (var player : crew) warnDecay(player, tag, equipped);
@@ -226,7 +231,9 @@ final class Stations {
 
     private static boolean land(ServerSubLevel root, double x, double z, boolean emergency) {
         var station = nativeStation(root);
-        if (station == null || root.isRemoved() || root(root) != root || (!emergency && Rendezvous.linked(info(root)))
+        if (station == null || root.isRemoved() || root(root) != root || info(root).contains(LooseStations.EXPIRES)
+                || DockedTravel.active(root)
+                || (!emergency && Rendezvous.linked(info(root)))
                 || station.state != OrbitalStation.StationState.ORBIT || !Orbit.isLandable(station.orbiting)) return false;
         var container = SubLevelContainer.getContainer(root.getLevel());
         if (container.getAllTickets().keySet().stream().anyMatch(id -> container.getSubLevel(id) == null)) return false;
@@ -258,26 +265,46 @@ final class Stations {
     }
     static void forgetSky(ServerPlayer player) { lastSky.remove(player); }
 
-    static void playerFall(ServerPlayer player) {
-        if (player.getVehicle() instanceof StationDock) return;
-        var level = player.serverLevel();
+    private static OrbitalStation stationForSky(ServerPlayer player, ServerSubLevel nearest) {
+        if (dev.ryanhcode.sable.Sable.HELPER.getTrackingOrVehicleSubLevel(player) instanceof ServerSubLevel deck && !deck.isRemoved()) {
+            var tracked = nativeStation(deck);
+            if (tracked != null) return tracked;
+        }
+        return nearest == null ? null : nativeStation(nearest);
+    }
+
+    private record Neighbor(ServerSubLevel plot, double distanceSquared) {}
+
+    private static Neighbor closestPlot(ServerPlayer player, List<ServerSubLevel> plots) {
         ServerSubLevel nearest = null;
         double best = Double.POSITIVE_INFINITY;
-        for (var part : loaded(level)) {
-            if (!info(part).hasUUID("root")) continue;
+        for (var part : plots) {
+            if (part.isRemoved() || !info(part).hasUUID("root")) continue;
             var b = part.boundingBox();
             double dx = gap(player.getX(), b.minX(), b.maxX()), dy = gap(player.getY(), b.minY(), b.maxY()), dz = gap(player.getZ(), b.minZ(), b.maxZ());
             double distance = dx*dx + dy*dy + dz*dz;
             if (distance < best) { best = distance; nearest = part; }
         }
+        return new Neighbor(nearest, best);
+    }
+
+    static void playerFall(ServerPlayer player) {
+        if (LooseStations.recover(player)) return;
+        if (player.getVehicle() instanceof StationDock) return;
+        var level = player.serverLevel();
+        var plots = loaded(level);
+        var neighbor = closestPlot(player, plots);
+        var nearest = neighbor.plot();
         if (nearest != null) {
-            var station = nativeStation(nearest);
+            var station = stationForSky(player, nearest);
             if (station != null) {
                 player.getPersistentData().putString("sableorbits_body",station.orbiting.name);
                 if (station.state == OrbitalStation.StationState.ORBIT || lastSky.get(player) != station) sendSky(player,station);
             }
+        } else if (LooseStations.reenterVacant(player)) {
+            return;
         }
-        if (best > 256 * 256 && player.getPersistentData().contains("sableorbits_body")) {
+        if (neighbor.distanceSquared() > 256 * 256 && player.getPersistentData().contains("sableorbits_body")) {
             var body = com.ntmspace.world.SolarSystem.body(player.getPersistentData().getString("sableorbits_body"));
             if (body != null && Orbit.isLandable(body)) SpaceTeleporter.teleport(player, Orbit.levelOf(body), player.getX(), 800, player.getZ(), false);
         }

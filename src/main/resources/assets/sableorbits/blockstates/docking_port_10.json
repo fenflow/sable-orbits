@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=up,powered=false": { "model": "sableorbits:block/docking_port_10" },
+    "facing=up,powered=true": { "model": "sableorbits:block/docking_port_10_powered" },
+    "facing=down,powered=false": { "model": "sableorbits:block/docking_port_10", "x": 180 },
+    "facing=down,powered=true": { "model": "sableorbits:block/docking_port_10_powered", "x": 180 },
+    "facing=north,powered=false": { "model": "sableorbits:block/docking_port_10", "x": 90 },
+    "facing=north,powered=true": { "model": "sableorbits:block/docking_port_10_powered", "x": 90 },
+    "facing=east,powered=false": { "model": "sableorbits:block/docking_port_10", "x": 90, "y": 90 },
+    "facing=east,powered=true": { "model": "sableorbits:block/docking_port_10_powered", "x": 90, "y": 90 },
+    "facing=south,powered=false": { "model": "sableorbits:block/docking_port_10", "x": 90, "y": 180 },
+    "facing=south,powered=true": { "model": "sableorbits:block/docking_port_10_powered", "x": 90, "y": 180 },
+    "facing=west,powered=false": { "model": "sableorbits:block/docking_port_10", "x": 90, "y": 270 },
+    "facing=west,powered=true": { "model": "sableorbits:block/docking_port_10_powered", "x": 90, "y": 270 }
+  }
+}

@@ -323,7 +323,7 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         } else {
             for (var tank : tanks) if (tank.getFill() < liquidBurnRate) return false;
         }
-        if (cells.stream().noneMatch(server::hasNeighborSignal)) return false;
+        if (cells.stream().noneMatch(server::hasNeighborSignal) || Hooks.passengerInTransfer(server, worldPosition)) return false;
         if (tanks.length == 0) solid -= SOLID_BURN_PER_TICK;
         else for (var tank : tanks) tank.setFill(tank.getFill() - liquidBurnRate);
         setChanged();
