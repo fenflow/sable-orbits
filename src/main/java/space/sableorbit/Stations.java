@@ -210,19 +210,13 @@ final class Stations {
         equipment.sableorbits$ports().clear();
         equipment.sableorbits$mainPort(null);
         equipment.sableorbits$engines().clear();
-        var thrusters = new ArrayList<StationThrusters.Thruster>();
         for (var part : parts) {
-            var indexed = topology.equipment(part);
-            for (var port : indexed.ports()) {
+            for (var port : topology.equipment(part).ports()) {
                 station.addPort(port);
                 Docking.keepBerthLoaded(port);
             }
-            for (var engine : indexed.engines()) {
-                equipment.sableorbits$engines().add(engine);
-                if (engine instanceof StationThrusters.Alignment) thrusters.add(new StationThrusters.Thruster(engine, part));
-            }
         }
-        var excludedBurns = StationThrusters.refresh(station, thrusters);
+        var excludedBurns = StationThrusters.refresh(station, StationThrusters.installed(parts, topology));
         station.hasEngines = !station.engines().isEmpty();
         return excludedBurns;
     }

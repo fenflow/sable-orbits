@@ -1,0 +1,23 @@
+{
+  "type": "hbm:assembly_machine",
+  "name": "ass.orbitalstationcomputer",
+  "input_items": [
+    {"material": "aluminium", "shape": "castplate", "count": 4},
+    {"ingredient": "#c:plates/stainless", "count": 4},
+    {"ingredient": "#c:ingots/any_hardplastic", "count": 2},
+    {"ingredient": "#c:dusts/quartz", "count": 4},
+    {"ingredient": "ntmspace:circuit_aero", "count": 4}
+  ],
+  "input_items_expensive": [
+    {"material": "aluminium", "shape": "castplate", "count": 4},
+    {"ingredient": "#c:plates_cast/stainless", "count": 4},
+    {"ingredient": "hbm:item_expensive_plastic", "count": 2},
+    {"ingredient": "#c:dusts/quartz", "count": 16},
+    {"ingredient": "ntmspace:item_expensive_avionics", "count": 2}
+  ],
+  "output_items": ["ntmspace:orbital_station_computer"],
+  "duration": 200,
+  "power": 100,
+  "order": 90134,
+  "blueprint_pools_528": ["528.stainless"]
+}

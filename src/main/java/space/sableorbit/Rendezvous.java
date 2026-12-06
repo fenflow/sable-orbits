@@ -54,8 +54,8 @@ final class Rendezvous {
             var parts = Flight.group(host, false, topology);
             if (parts.stream().anyMatch(part -> topology.equipment(part).computer())) StationAccess.adoptComputer(host, parts);
         }
-        if (!StationAccess.admits(target, player.getUUID()) && !StationAccess.verifyVisitPin(host.getLevel().getServer(), target, pin)) return false;
-        return join(guest, host, !target.contains(StationAccess.KEY));
+        if (!StationAccess.admits(target, player.getUUID()) && !StationAccess.verifyPin(host.getLevel().getServer(), target, pin)) return false;
+        return join(guest, host, StationAccess.publicRendezvous(target));
     }
     static AABB bounds(ServerSubLevel root) {
         return bounds(Flight.group(root));

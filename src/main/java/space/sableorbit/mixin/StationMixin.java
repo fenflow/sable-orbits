@@ -75,6 +75,7 @@ abstract class StationMixin implements OrbitSunlight.EclipseClock {
         if (!(level instanceof ServerLevel server)) return canTravel.call(station, from, to);
         var excludedBurns = Hooks.refreshTravelEquipment(server, station);
         boolean allowed = canTravel.call(station, from, to);
+        if (allowed && !MissileFuel.payForDeparture(server, station)) return false;
         // The compatibility mod yields the burn flags during travel, including ones left on by redstone.
         if (allowed) excludedBurns.forEach(Propulsion::endBurn);
         return allowed;

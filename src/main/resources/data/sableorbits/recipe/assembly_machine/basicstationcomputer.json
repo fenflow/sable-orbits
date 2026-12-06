@@ -1,0 +1,21 @@
+{
+  "type": "hbm:assembly_machine",
+  "name": "ass.basicstationcomputer",
+  "input_items": [
+    {"material": "aluminium", "shape": "castplate", "count": 4},
+    {"ingredient": "hbm:part_generic_alclad", "count": 2},
+    {"ingredient": "#c:dusts/quartz", "count": 4},
+    {"ingredient": "hbm:circuit_advanced", "count": 4}
+  ],
+  "input_items_expensive": [
+    {"material": "aluminium", "shape": "castplate", "count": 4},
+    {"ingredient": "hbm:part_generic_alclad", "count": 2},
+    {"ingredient": "#c:dusts/quartz", "count": 16},
+    {"ingredient": "hbm:circuit_advanced", "count": 4}
+  ],
+  "output_items": ["sableorbits:basic_station_computer"],
+  "duration": 200,
+  "power": 100,
+  "order": 90133,
+  "blueprint_pools_528": ["528.steel"]
+}

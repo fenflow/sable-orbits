@@ -119,10 +119,23 @@ final class StationAccess {
 
     static boolean configured(CompoundTag access) { return access.hasUUID("salt"); }
 
-    static boolean admits(CompoundTag tag, UUID actor) {
+    static boolean member(CompoundTag tag, UUID actor) {
         var access = tag.getCompound(KEY);
-        return !tag.contains(KEY) || access.hasUUID("owner") && actor.equals(access.getUUID("owner"))
+        return access.hasUUID("owner") && actor.equals(access.getUUID("owner"))
             || access.getCompound("team").contains(actor.toString());
+    }
+
+    static boolean publicRendezvous(CompoundTag tag) {
+        return !tag.contains(KEY) || tag.getCompound(KEY).getBoolean("publicRendezvous");
+    }
+
+    static boolean admits(CompoundTag tag, UUID actor) {
+        return publicRendezvous(tag) || member(tag, actor);
+    }
+
+    static boolean canOperate(CompoundTag tag, UUID actor, UUID verifiedSalt) {
+        var access = tag.getCompound(KEY);
+        return member(tag, actor) || verifiedSalt != null && configured(access) && verifiedSalt.equals(access.getUUID("salt"));
     }
 
     static boolean matches(MinecraftServer server, CompoundTag tag, String pin) {
@@ -131,7 +144,7 @@ final class StationAccess {
             proof(server, access.getUUID("salt"), pin));
     }
 
-    static boolean verifyVisitPin(MinecraftServer server, CompoundTag tag, String pin) {
+    static boolean verifyPin(MinecraftServer server, CompoundTag tag, String pin) {
         if (!matches(server, tag, pin)) return false;
         var access = tag.getCompound(KEY);
         // Proof-only saves can acquire the owner display once a visitor supplies the correct PIN.

@@ -14,7 +14,6 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.*;
-import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.level.*;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
@@ -32,24 +31,28 @@ public final class Hooks {
         return null;
     }
     public static boolean computer(ServerPlayer player, BlockPos pos) {
-        if (!(player.level().getBlockEntity(pos) instanceof TileEntityOrbitalStationComputer computer)
-                || !PinMenu.inRange(player, computer)) return false;
+        if (!(player.level().getBlockEntity(pos) instanceof TileEntityOrbitalStationComputer computer)) return false;
+        if (!PinMenu.inRange(player, computer)) return true;
         var location = StationAccess.locate(computer);
         var root = location.root();
         var tag = location.tag();
-        if (root == null && !tag.contains(StationAccess.KEY)) return false;
+        // A newly detached orbital plot can be between roots. Wait for its identity before allowing any controls.
+        boolean awaitingRoot = root == null && Orbit.inOrbit(player.level()) && Sable.HELPER.getContaining(player.level(), pos) != null;
+        if (root == null && !tag.contains(StationAccess.KEY)) return awaitingRoot;
         var placement = StationAccess.placement(computer);
         if (!tag.getCompound(StationAccess.KEY).hasUUID("owner") && placement.hasUUID("owner")) tag.put(StationAccess.KEY, placement.copy());
         UUID founder = tag.hasUUID("owner") ? tag.getUUID("owner") : player.getUUID();
         var access = StationAccess.claim(tag, founder, player.getServer().overworld().getGameTime());
         if (!StationAccess.configured(access) && player.getUUID().equals(access.getUUID("owner"))) {
             if (root != null) Rendezvous.saveRoot(root);
-            PinMenu.open(player, computer, root, null);
+            PinMenu.setup(player, computer, root);
             return true;
         }
         if (player.isShiftKeyDown() && PinMenu.manage(player, computer)) return true;
-        if (root == null) return false;
-        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new Console(id, player, root, computer), Component.literal("Orbital station computer")));
+        if (root == null) return awaitingRoot;
+        if (StationAccess.member(tag, player.getUUID())) Console.open(player, root, computer, null);
+        else if (StationAccess.configured(access)) PinMenu.unlock(player, computer, root);
+        else player.displayClientMessage(Component.literal("The station owner must set a PIN before you can use this computer."), false);
         return true;
     }
     public static void regular(ServerLevel level, int x, int z) {

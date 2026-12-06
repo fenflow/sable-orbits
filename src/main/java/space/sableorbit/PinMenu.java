@@ -20,28 +20,49 @@ import java.util.UUID;
 final class PinMenu extends AbstractContainerMenu {
     static final String SETUP = "Set a PIN code";
     static final String MANAGE = "Manage station PIN";
+    static final String UNLOCK = "Enter station computer PIN";
+    private enum Mode { SETUP, MANAGE, UNLOCK, VISIT }
+    private final Mode mode;
     private final TileEntityOrbitalStationComputer computer;
     private final ServerSubLevel source, destination;
-    private final UUID owner;
+    private final UUID actor;
     private final DataSlot error = DataSlot.standalone();
     private final DataSlot displayedPin = DataSlot.standalone();
+    private final DataSlot publicSetting = DataSlot.standalone();
+    private final UUID verifiedSalt;
     private UUID editingSalt;
     private boolean saved;
     private static final java.util.Map<ServerPlayer, Long> retryAfter = new java.util.WeakHashMap<>();
 
-    PinMenu(int id, TileEntityOrbitalStationComputer computer, ServerSubLevel source, ServerSubLevel destination, UUID owner) {
+    PinMenu(int id) { this(id, Mode.SETUP, null, null, null, null, null); }
+
+    private PinMenu(int id, Mode mode, TileEntityOrbitalStationComputer computer, ServerSubLevel source,
+                    ServerSubLevel destination, UUID actor, UUID verifiedSalt) {
         super(ConsoleMenus.PIN.get(), id);
         this.computer = computer;
+        this.mode = mode;
+        this.verifiedSalt = verifiedSalt;
         this.source = source;
         this.destination = destination;
-        this.owner = owner;
+        this.actor = actor;
         addDataSlot(error);
         addDataSlot(displayedPin);
+        addDataSlot(publicSetting);
     }
 
-    static void open(ServerPlayer player, TileEntityOrbitalStationComputer computer, ServerSubLevel source, ServerSubLevel destination) {
-        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new PinMenu(id, computer, source, destination, player.getUUID()),
-            Component.literal(destination == null ? SETUP : "Enter rendezvous PIN")));
+    static void setup(ServerPlayer player, TileEntityOrbitalStationComputer computer, ServerSubLevel source) {
+        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new PinMenu(id, Mode.SETUP, computer, source, null, player.getUUID(), null),
+            Component.literal(SETUP)));
+    }
+
+    static void unlock(ServerPlayer player, TileEntityOrbitalStationComputer computer, ServerSubLevel source) {
+        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new PinMenu(id, Mode.UNLOCK, computer, source, null, player.getUUID(), null),
+            Component.literal(UNLOCK)));
+    }
+
+    static void visit(ServerPlayer player, TileEntityOrbitalStationComputer computer, ServerSubLevel source, ServerSubLevel destination, UUID verifiedSalt) {
+        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new PinMenu(id, Mode.VISIT, computer, source, destination, player.getUUID(), verifiedSalt),
+            Component.literal("Enter rendezvous PIN")));
     }
 
     static boolean manage(ServerPlayer player, TileEntityOrbitalStationComputer computer) {
@@ -51,10 +72,12 @@ final class PinMenu extends AbstractContainerMenu {
         var actor = player.getUUID();
         if (!StationAccess.canManage(access, actor)) return false;
         player.openMenu(new SimpleMenuProvider((id, inv, p) -> {
-            var menu = new PinMenu(id, computer, location.root(), null, actor);
+            var menu = new PinMenu(id, Mode.MANAGE, computer, location.root(), null, actor, null);
             menu.editingSalt = access.getUUID("salt");
             var pin = StationAccess.ownerPin(player.getServer(), access, actor);
             menu.displayedPin.set(StationAccess.validPin(pin) ? Integer.parseInt(pin) + 1 : -1);
+            if (computer.getBlockState().is(com.ntmspace.registry.StationBlocks.ORBITAL_STATION_COMPUTER.get()))
+                menu.publicSetting.set(StationAccess.publicRendezvous(location.tag()) ? 2 : 1);
             return menu;
         }, Component.literal(MANAGE)));
         return true;
@@ -67,17 +90,32 @@ final class PinMenu extends AbstractContainerMenu {
 
     @Override public boolean stillValid(Player player) {
         if (computer == null) return true;
-        if (!player.getUUID().equals(owner) || !inRange(player, computer) || source != null && source.isRemoved()) return false;
+        if (!player.getUUID().equals(actor) || !inRange(player, computer) || source != null && source.isRemoved()) return false;
         // Unlaunched groups can span many plots. Submission resolves their current claim again.
         if (source == null) return true;
         var location = StationAccess.locate(computer);
         if (location.root() != source) return false;
         var access = location.tag().getCompound(StationAccess.KEY);
-        return editingSalt == null || StationAccess.canManage(access, owner) && editingSalt.equals(access.getUUID("salt"));
+        return editingSalt == null || StationAccess.canManage(access, actor) && editingSalt.equals(access.getUUID("salt"));
     }
 
     boolean controls(ServerPlayer pilot, ServerSubLevel station) {
-        return source == station && stillValid(pilot);
+        return mode == Mode.VISIT && source == station && stillValid(pilot)
+            && StationAccess.canOperate(Stations.info(station), pilot.getUUID(), verifiedSalt);
+    }
+
+    int publicSetting() { return publicSetting.get(); }
+    @Override public boolean clickMenuButton(Player player, int id) {
+        if (mode != Mode.MANAGE || player.containerMenu != this || !stillValid(player) || id < 0 || id > 1
+                || !computer.getBlockState().is(com.ntmspace.registry.StationBlocks.ORBITAL_STATION_COMPUTER.get())) return false;
+        var location = StationAccess.locate(computer);
+        var access = location.tag().getCompound(StationAccess.KEY);
+        if (location.root() != source || !StationAccess.canManage(access, player.getUUID()) || !editingSalt.equals(access.getUUID("salt"))) return false;
+        access.putBoolean("publicRendezvous", id == 1);
+        publicSetting.set(id + 1);
+        computer.setChanged();
+        if (source != null) Rendezvous.saveRoot(source);
+        return true;
     }
 
     int error() { return error.get(); }
@@ -87,25 +125,35 @@ final class PinMenu extends AbstractContainerMenu {
     }
 
     void submit(ServerPlayer player, String pin) {
-        if (player.containerMenu != this || !stillValid(player)) { player.closeContainer(); return; }
+        if (player.containerMenu != this) return;
+        if (!stillValid(player)) { player.closeContainer(); return; }
         if (!StationAccess.validPin(pin)) { error.set(1); return; }
-        if (destination != null) {
-            if (!Rendezvous.available(source, destination)) { error.set(3); return; }
+        if (mode == Mode.VISIT || mode == Mode.UNLOCK) {
             long now = player.getServer().overworld().getGameTime();
             if (retryAfter.getOrDefault(player, 0L) > now) { error.set(4); return; }
-            if (Rendezvous.request(player, source, destination, pin)) {
-                if (player.containerMenu == this) player.closeContainer();
+            if (mode == Mode.UNLOCK) {
+                var tag = Stations.info(source);
+                if (StationAccess.verifyPin(player.getServer(), tag, pin)) {
+                    Rendezvous.saveRoot(source);
+                    Console.open(player, source, computer, tag.getCompound(StationAccess.KEY).getUUID("salt"));
+                    return;
+                }
             } else {
-                retryAfter.put(player, now + 20);
-                error.set(2);
+                if (!controls(player, source) || !Rendezvous.available(source, destination)) { error.set(3); return; }
+                if (Rendezvous.request(player, source, destination, pin)) {
+                    if (player.containerMenu == this) player.closeContainer();
+                    return;
+                }
             }
+            retryAfter.put(player, now + 20);
+            error.set(2);
             return;
         }
         var location = StationAccess.locate(computer);
         var access = location.tag().getCompound(StationAccess.KEY);
         if (source != location.root()) { error.set(3); return; }
-        boolean changed = editingSalt == null ? StationAccess.setPin(player.getServer(), access, owner, pin)
-            : StationAccess.changePin(player.getServer(), access, owner, editingSalt, pin);
+        boolean changed = editingSalt == null ? StationAccess.setPin(player.getServer(), access, actor, pin)
+            : StationAccess.changePin(player.getServer(), access, actor, editingSalt, pin);
         if (!changed) { error.set(3); return; }
         saved = true;
         computer.setChanged();
@@ -122,7 +170,7 @@ final class PinMenu extends AbstractContainerMenu {
 
     @Override public void removed(Player player) {
         super.removed(player);
-        if (saved || editingSalt != null || destination != null || computer == null || !(player instanceof ServerPlayer pilot)) return;
+        if (saved || mode != Mode.SETUP || computer == null || !(player instanceof ServerPlayer pilot)) return;
         if (source != null && !source.isRemoved() && !StationAccess.configured(Stations.info(source).getCompound(StationAccess.KEY)))
             Stations.warnDecay(pilot, Stations.info(source), true);
         else if (source == null)
@@ -140,8 +188,7 @@ final class PinMenu extends AbstractContainerMenu {
             buf -> new Submit(buf.readVarInt(), buf.readUtf(4)));
         public Type<Submit> type() { return TYPE; }
         static void register(RegisterPayloadHandlersEvent event) {
-            // The owner screen adds a synchronized menu slot that earlier clients cannot read.
-            event.registrar("2").playToServer(TYPE, CODEC, (value, ctx) -> {
+            event.registrar("3").playToServer(TYPE, CODEC, (value, ctx) -> {
                 if (ctx.player() instanceof ServerPlayer p && p.containerMenu instanceof PinMenu menu && menu.containerId == value.menu)
                     menu.submit(p, value.pin);
             });

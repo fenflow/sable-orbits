@@ -44,7 +44,8 @@ final class FlightTopology {
             for (var tile : holder.getChunk().getBlockEntities().values()) {
                 if (tile.isRemoved()) continue;
                 if (tile instanceof TileEntityOrbitalStation port) ports.add(port);
-                if (tile instanceof Propulsion engine) engines.add(engine);
+                if (tile instanceof Propulsion engine && (!(engine instanceof EngineTile missile)
+                        || missile.isMaster() && missile.engine() != null && missile.getThrust() > 0)) engines.add(engine);
                 if (tile instanceof TileEntityPylonBase pylon) pylons.add(pylon);
                 if (tile instanceof TileEntityOrbitalStationComputer) computer = true;
             }

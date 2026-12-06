@@ -6,6 +6,8 @@ import com.hbm.inventory.fluid.*;
 import com.hbm.inventory.fluid.tank.FluidTankNTM;
 import com.hbm.lib.ForgeDirection;
 import com.ntmspace.rocket.*;
+import com.ntmspace.orbit.Propulsion;
+import com.ntmspace.world.SolarSystem;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -25,7 +27,7 @@ import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.wrapper.InvWrapper;
 import java.util.*;
 
-final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2, IFluidMultiUserMK2, IFluidHandler {
+final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2, IFluidMultiUserMK2, IFluidHandler, Propulsion {
     private static final double PHYSICAL_THRUST_SCALE = 0.01;
     private static final int CAPACITY = 16000;
     private static final int LIQUID_BURN_MULTIPLIER = 10;
@@ -39,6 +41,9 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     private SolidInput solidInput;
     private int solid;
     private boolean burning;
+    private boolean transferBurn;
+    private int transferCost;
+    private net.minecraft.network.chat.Component transferError;
     private boolean refreshPortsOnTick;
     private List<BlockPos> cells = List.of();
     EngineTile(BlockPos pos, BlockState state) { super(Engines.TILE.get(),pos,state); }
@@ -59,7 +64,38 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     }
     RocketPart engine() { return engine; }
     boolean isMaster() { return offset.equals(BlockPos.ZERO); }
-    boolean isBurning() { return burning; }
+    boolean isBurning() { return burning || transferBurn; }
+    boolean transferBurn() { return transferBurn; }
+    int transferCost() { return transferCost; }
+    List<BlockPos> cells() { return cells; }
+    void consumeSolid(int amount) { solid -= amount; setChanged(); }
+    void transferError(net.minecraft.network.chat.Component error) { transferError = error; }
+    @Override public BlockEntity getBlockEntity() { return this; }
+    @Override public float getThrust() { return engine == null ? 0 : engine.getThrust(); }
+    int transferCost(int mass, double deltaV) {
+        if (!isMaster() || engine == null || engine.getISP() <= 0 || (tanks.length == 0 && solidInput == null)) return -1;
+        // NTM apportions mass by thrust. A small engine still needs fuel when that share rounds to zero.
+        return SolarSystem.getFuelCost(deltaV, Math.max(1, mass), engine.getISP());
+    }
+    @Override public boolean canPerformBurn(int mass, double deltaV) {
+        transferError = null;
+        int cost = transferCost(mass, deltaV);
+        if (cost < 0) return false;
+        transferCost = cost;
+        return true;
+    }
+    @Override public void addErrors(List<net.minecraft.network.chat.Component> errors) {
+        if (transferError != null) errors.add(transferError);
+    }
+    @Override public int startBurn() { return setTransferBurn(true); }
+    @Override public int endBurn() { return setTransferBurn(false); }
+    private int setTransferBurn(boolean active) {
+        transferBurn = active;
+        burning = false;
+        setChanged();
+        if (level != null) level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
+        return 20;
+    }
     net.minecraft.world.phys.AABB bounds() {
         if (cells.isEmpty()) return new net.minecraft.world.phys.AABB(worldPosition);
         return new net.minecraft.world.phys.AABB(cells.getFirst()).minmax(new net.minecraft.world.phys.AABB(cells.getLast()));
@@ -260,6 +296,12 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         if (!(level instanceof ServerLevel server) || !isMaster() || engine == null) return;
         if (refreshPortsOnTick) refreshPorts();
         loadSolidInput();
+        if (transferBurn) {
+            // A departing engine may detach or reload after its station has finished the burn.
+            var station = Hooks.stationInTransfer(server, worldPosition);
+            if (station == null || station.state == com.ntmspace.orbit.OrbitalStation.StationState.ARRIVING) endBurn();
+            else return;
+        }
         boolean active = burn(server);
         if(burning!=active && !isRemoved()) {
             burning=active;
@@ -300,6 +342,7 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         if (engine != null) tag.putString("engine",engine.id());
         tag.putLong("offset",offset.asLong());
         tag.putInt("solid",solid);
+        if (transferBurn) tag.putBoolean("transferBurn", true);
         if (solidInput != null && !solidInput.getItem(0).isEmpty()) {
             tag.put("solidInput", solidInput.getItem(0).save(provider));
         }
@@ -308,6 +351,7 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.loadAdditional(tag,provider);
         burning=tag.getBoolean("burning");
+        transferBurn=tag.getBoolean("transferBurn");
         initialize(RocketParts.get(tag.getString("engine")),BlockPos.of(tag.getLong("offset")));
         solid = Math.clamp(tag.getInt("solid"),0,CAPACITY);
         if (solidInput != null) {

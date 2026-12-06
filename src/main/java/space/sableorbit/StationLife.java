@@ -420,7 +420,7 @@ public final class StationLife {
                 for(var key:List.of("host","publicVisit","guestLeave","hostLeave")) t.remove(key);
                 changed.add(s);
                 if(s!=host) {
-                    t.putUUID("host",host.getUniqueId());t.putBoolean("publicVisit",!ht.contains(StationAccess.KEY));
+                    t.putUUID("host",host.getUniqueId());t.putBoolean("publicVisit",StationAccess.publicRendezvous(ht));
                     Rendezvous.entries(ht,"guests").putBoolean(s.getUniqueId().toString(),true);
                 }
             }

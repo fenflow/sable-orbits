@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": {"model": "sableorbits:block/basic_station_computer"},
+    "facing=east":  {"model": "sableorbits:block/basic_station_computer", "y": 90},
+    "facing=south": {"model": "sableorbits:block/basic_station_computer", "y": 180},
+    "facing=west":  {"model": "sableorbits:block/basic_station_computer", "y": 270}
+  }
+}

@@ -24,6 +24,7 @@ final class SolidFuselageTile extends FuselageTile {
     }
 
     int charge() { return charge; }
+    void consumeCharge(int amount) { charge -= amount; setChanged(); }
     int capacity() { return Fuselages.isSolidFuselage(part()) ? Fuselages.capacity(part()) : 0; }
 
     @Override public boolean isItemValidForSlot(int slot, ItemStack stack) {

@@ -17,6 +17,7 @@ import space.sableorbit.mixin.EquipmentAccess;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
 public final class StationThrusters {
     private static final double ALIGNMENT_DOT = Math.cos(Math.toRadians(1));
@@ -27,8 +28,12 @@ public final class StationThrusters {
     }
 
     record Thruster(Propulsion engine, ServerSubLevel plot) {
+        boolean directional() { return engine instanceof Alignment || engine instanceof EngineTile; }
+
         Vec3 exhaustDirection() {
             var tile = engine.getBlockEntity();
+            if (tile instanceof EngineTile missile)
+                return plot.logicalPose().transformNormal(Vec3.atLowerCornerOf(missile.nozzle().getNormal())).normalize();
             // Xenon's nozzle follows the core facing. The other models use its clockwise quarter turn.
             var facing = MachineCore.facing(tile.getBlockState());
             var exhaust = tile instanceof TileEntityXenonThruster ? facing : facing.getRotation(ForgeDirection.UP);
@@ -40,6 +45,7 @@ public final class StationThrusters {
 
     public static boolean burning(BlockEntity tile) {
         return switch (tile) {
+            case EngineTile missile -> missile.transferBurn();
             case TileEntityXenonThruster thruster -> thruster.isOn;
             case TileEntityMachineHTR3 thruster -> thruster.isOn;
             case TileEntityMachineHTRF4 thruster -> thruster.isOn;
@@ -49,13 +55,20 @@ public final class StationThrusters {
         };
     }
 
-    static List<Propulsion> refresh(OrbitalStation station, List<Thruster> thrusters) {
-        if (thrusters.isEmpty()) return List.of();
+    static List<Thruster> installed(List<ServerSubLevel> parts, FlightTopology topology) {
+        var thrusters = new ArrayList<Thruster>();
+        for (var part : parts) for (var engine : topology.equipment(part).engines())
+            thrusters.add(new Thruster(engine, part));
+        return thrusters;
+    }
+
+    static Set<Thruster> alignedDirectional(List<Thruster> thrusters) {
         // In a tie, the lowest plot block position chooses the reference direction.
-        thrusters.sort(Comparator.comparing(thruster -> thruster.engine().getBlockEntity().getBlockPos()));
+        var directional = thrusters.stream().filter(Thruster::directional)
+            .sorted(Comparator.comparing(thruster -> thruster.engine().getBlockEntity().getBlockPos())).toList();
         var headings = new ArrayList<Heading>();
         Heading preferred = null;
-        for (var thruster : thrusters) {
+        for (var thruster : directional) {
             var exhaust = thruster.exhaustDirection();
             Heading heading = null;
             for (var candidate : headings) {
@@ -73,15 +86,21 @@ public final class StationThrusters {
         for (var heading : headings) {
             if (preferred == null || heading.engines().size() > preferred.engines().size()) preferred = heading;
         }
+        return preferred == null ? Set.of() : Set.copyOf(preferred.engines());
+    }
 
+    static List<Propulsion> refresh(OrbitalStation station, List<Thruster> thrusters) {
+        if (thrusters.isEmpty()) return List.of();
+        var aligned = alignedDirectional(thrusters);
         var engines = ((EquipmentAccess)(Object)station).sableorbits$engines();
         boolean inBurn = station.state == OrbitalStation.StationState.LEAVING || station.state == OrbitalStation.StationState.TRANSFER;
         List<Propulsion> excludedBurns = List.of();
-        for (var heading : headings) for (var thruster : heading.engines()) {
-            boolean wrong = heading != preferred;
+        for (var thruster : thrusters) {
+            engines.add(thruster.engine());
+            if (!thruster.directional()) continue;
+            boolean wrong = !aligned.contains(thruster);
             var tile = thruster.engine().getBlockEntity();
-            var alignment = (Alignment)tile;
-            if (alignment.sableorbits$wrongDirection() != wrong) {
+            if (tile instanceof Alignment alignment && alignment.sableorbits$wrongDirection() != wrong) {
                 alignment.sableorbits$wrongDirection(wrong);
                 thruster.plot().getLevel().getChunkSource().blockChanged(tile.getBlockPos());
             }

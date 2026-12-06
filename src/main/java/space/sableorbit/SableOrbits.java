@@ -14,6 +14,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 public class SableOrbits {
     public SableOrbits(net.neoforged.bus.api.IEventBus bus) {
         ConsoleMenus.MENUS.register(bus);
+        BasicStationComputer.register(bus);
         Engines.register(bus);
         Fuselages.register(bus);
         Attitude.register(bus);
