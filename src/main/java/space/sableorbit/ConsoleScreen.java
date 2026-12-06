@@ -176,6 +176,8 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
     private void positionMapAction() {
         int w = map.cardWidth(font);
         var box = map.popup(w);
+        mapAction.visible = box != null;
+        if (box == null) return;
         mapAction.setWidth(w-4);
         mapAction.setPosition(box.x()+2,box.y()+12);
     }

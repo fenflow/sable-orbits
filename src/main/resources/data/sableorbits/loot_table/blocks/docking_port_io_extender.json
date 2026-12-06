@@ -1,0 +1,4 @@
+{
+  "type": "minecraft:block",
+  "pools": [{"rolls":1,"entries":[{"type":"minecraft:item","name":"sableorbits:docking_port_io_extender"}],"conditions":[{"condition":"minecraft:survives_explosion"}]}]
+}

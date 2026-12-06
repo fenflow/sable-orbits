@@ -36,6 +36,7 @@ final class Rendezvous {
         var b = Stations.nativeStation(host);
         return guest != host && current(guest) && current(host) && !Stations.info(guest).contains(LooseStations.EXPIRES)
             && !linked(Stations.info(guest)) && !Stations.info(host).hasUUID("host")
+            && !DockedTravel.active(guest) && !DockedTravel.active(host)
             && a != null && b != null && a.orbiting == b.orbiting && a.state == OrbitalStation.StationState.ORBIT && b.state == a.state;
     }
     static CompoundTag entries(CompoundTag tag, String key) {
@@ -118,7 +119,8 @@ final class Rendezvous {
         return false;
     }
     static boolean leave(ServerPlayer player, ServerSubLevel actor, ServerSubLevel other) {
-        if (!current(actor) || !current(other) || actor.getLevel() != other.getLevel()) return false;
+        if (!current(actor) || !current(other) || actor.getLevel() != other.getLevel()
+                || DockedTravel.active(actor) || DockedTravel.active(other)) return false;
         boolean requester = Stations.info(actor).hasUUID("host");
         if (!(requester ? operates(player,actor) : owner(player,actor))) return false;
         var guest = requester ? actor : other;
@@ -211,7 +213,7 @@ final class Rendezvous {
 
     static void checkDistance(ServerSubLevel guest, DistanceChecks checks) {
         var tag = Stations.info(guest);
-        if (!tag.hasUUID("host")) return;
+        if (!tag.hasUUID("host") || DockedTravel.active(guest)) return;
         var container = SubLevelContainer.getContainer(guest.getLevel());
         if (!(container.getSubLevel(tag.getUUID("host")) instanceof ServerSubLevel host)) return;
         if (withinRange(host, guest)) return;
@@ -249,6 +251,42 @@ final class Rendezvous {
         saveRoot(copies.getFirst());
         saveRoot(host);
         return true;
+    }
+
+    static void finishDockedReturn(ServerSubLevel detached, List<ServerSubLevel> copies, ServerSubLevel leader,
+                                   List<ServerSubLevel> sourcePlots) {
+        var previous = Stations.info(detached);
+        var detachedId = detached.getUniqueId();
+        for (var copy : copies) clearVisit(Stations.info(copy));
+        if (previous.hasUUID("host")) {
+            var hostId = previous.getUUID("host");
+            var host = sourcePlots.stream().filter(plot -> !plot.isRemoved() && plot.getUniqueId().equals(hostId)).findFirst().orElse(null);
+            if (host != null) {
+                entries(Stations.info(host), "guests").remove(detachedId.toString());
+                saveRoot(host);
+            }
+        } else {
+            // A visitor can initiate the burn. If the old host undocks, the travelling
+            // station hosts the remaining visitors in the existing orbit dimension.
+            boolean rehost = leader != null && leader != detached && !leader.isRemoved();
+            for (var plot : sourcePlots) {
+                var tag = Stations.info(plot);
+                if (plot.isRemoved() || Stations.root(plot) != plot || !tag.hasUUID("host") || !tag.getUUID("host").equals(detachedId)) continue;
+                clearVisit(tag);
+                if (rehost && plot != leader && !DockedTravel.returning(plot)) {
+                    tag.putUUID("host", leader.getUniqueId());
+                    tag.putBoolean("publicVisit", StationAccess.publicRendezvous(Stations.info(leader)));
+                    entries(Stations.info(leader), "guests").putBoolean(plot.getUniqueId().toString(), true);
+                }
+                saveRoot(plot);
+            }
+            if (rehost) saveRoot(leader);
+        }
+        contacts.remove(detached);
+    }
+
+    private static void clearVisit(CompoundTag tag) {
+        for (String key : List.of("host", "guests", "hostLeave", "guestLeave", "publicVisit")) tag.remove(key);
     }
 }
 

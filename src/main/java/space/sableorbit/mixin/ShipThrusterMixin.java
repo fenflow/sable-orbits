@@ -19,7 +19,7 @@ abstract class ShipThrusterMixin {
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private static void keepTransferBurn(Level level, BlockPos pos, BlockState state, BlockEntity tile, CallbackInfo ci) {
         // Redstone thrust and NTM travel both write the same native burn flag.
-        if (tile instanceof Propulsion && !(tile instanceof TileEntityStationPropulsionCreative)
-                && Hooks.stationInTransfer(level, pos) != null) ci.cancel();
+        if (tile instanceof Propulsion engine && !(tile instanceof TileEntityStationPropulsionCreative)
+                && Hooks.suppressRedstoneThruster(level, pos, engine)) ci.cancel();
     }
 }

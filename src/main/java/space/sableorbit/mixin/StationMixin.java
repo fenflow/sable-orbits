@@ -2,6 +2,8 @@ package space.sableorbit.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.ntmspace.world.SolarSystem.Body;
 import space.sableorbit.*;
 import org.spongepowered.asm.mixin.Mixin;
@@ -58,15 +60,29 @@ abstract class StationMixin implements OrbitSunlight.EclipseClock {
     }
 
     @Inject(method="travelTo", at=@At("TAIL"))
-    private void recordBurn(Level level, com.ntmspace.world.SolarSystem.Body body, CallbackInfo ci) {
+    private void recordBurn(Level level, Body body, CallbackInfo ci,
+                            @Share("departure") LocalRef<DockedTravel.Plan> departure) {
         var station = (OrbitalStation)(Object)this;
         if (level instanceof ServerLevel server && OrbitSpaces.isolated(server)
-                && station.state == OrbitalStation.StationState.LEAVING && station.stateTimer == 0 && station.target == body)
+                && station.state == OrbitalStation.StationState.LEAVING && station.stateTimer == 0 && station.target == body) {
             Hooks.mobileCruiseTime(server,station,getTotalThrust(),true);
+            var plan = departure.get();
+            if (plan != null) DockedTravel.departed(plan);
+        }
     }
     @Inject(method="travelTo", at=@At("HEAD"), cancellable=true)
-    private void lock(Level level, com.ntmspace.world.SolarSystem.Body body, CallbackInfo ci) {
-        if (level instanceof ServerLevel server && Hooks.travelLocked(server.getServer(), (OrbitalStation)(Object)this)) ci.cancel();
+    private void lock(Level level, Body body, CallbackInfo ci,
+                      @Share("departure") LocalRef<DockedTravel.Plan> departure) {
+        if (!(level instanceof ServerLevel server)) return;
+        var station = (OrbitalStation)(Object)this;
+        if (!OrbitSpaces.isolated(server)) {
+            if (Docking.addressed(server.getServer(), station.dX * 1024, station.dZ * 1024) != null) ci.cancel();
+            return;
+        }
+        var root = Hooks.travelRoot(server, station);
+        var plan = root == null || body == null || body == station.orbiting ? null : DockedTravel.plan(root);
+        if (plan == null) ci.cancel();
+        else departure.set(plan);
     }
     @WrapOperation(method = "travelTo", at = @At(value = "INVOKE", target =
         "Lcom/ntmspace/orbit/OrbitalStation;canTravel(Lcom/ntmspace/world/SolarSystem$Body;Lcom/ntmspace/world/SolarSystem$Body;)Z"))

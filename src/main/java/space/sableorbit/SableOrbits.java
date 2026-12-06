@@ -18,6 +18,7 @@ public class SableOrbits {
         FallingStations.register(bus);
         Engines.register(bus);
         Fuselages.register(bus);
+        DockingPorts.register(bus);
         Attitude.register(bus);
         GravityFrame.register(bus);
         LegacyCrew.register();
@@ -43,6 +44,7 @@ public class SableOrbits {
         NeoForge.EVENT_BUS.addListener(StationCommand::register);
         NeoForge.EVENT_BUS.addListener(Engines::place);
         NeoForge.EVENT_BUS.addListener(ReactionWheelBlock::place);
+        NeoForge.EVENT_BUS.addListener(DockingPorts::place);
         NeoForge.EVENT_BUS.addListener(Fuselages::place);
         NeoForge.EVENT_BUS.addListener(Fuselages::tooltip);
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> OrbitSpaces.restore(e.getServer()));

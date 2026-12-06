@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "sableorbits:block/docking_port_io_extender"
+    }
+  }
+}

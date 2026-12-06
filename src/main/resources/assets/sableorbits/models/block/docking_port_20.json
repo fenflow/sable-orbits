@@ -1,0 +1,13 @@
+{
+  "parent": "minecraft:block/block",
+  "loader": "neoforge:obj",
+  "model": "sableorbits:models/block/docking_port_20.obj",
+  "automatic_culling": false,
+  "emissive_ambient": false,
+  "flip_v": true,
+  "transform": {"translation": [0.5, 0, 0.5]},
+  "textures": {
+    "port": "sableorbits:block/docking_port_20",
+    "particle": "#port"
+  }
+}

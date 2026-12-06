@@ -90,6 +90,7 @@ final class Console extends ConsoleInventory {
     private MapAction actionFor(ServerSubLevel other) {
         if (other == root) return new MapAction("Your station", false, false);
         if (related(other)) {
+            if (DockedTravel.active(root) || DockedTravel.active(other)) return new MapAction("Undock to separate", false, true);
             boolean guest = Stations.info(root).hasUUID("host");
             var visit = Stations.info(guest ? root : other);
             if (visit.getBoolean(guest ? "guestLeave" : "hostLeave")) return new MapAction("Request sent", false, true);
@@ -112,7 +113,7 @@ final class Console extends ConsoleInventory {
         for (var other : Rendezvous.stations(pilot.getServer()).stream()
                 .sorted(Comparator.comparing(ServerSubLevel::getUniqueId)).toList()) {
             var target = Stations.nativeStation(other);
-            if (other != root && (target.orbiting != station.orbiting || target.state != OrbitalStation.StationState.ORBIT)) continue;
+            if (other != root && !related(other) && (target.orbiting != station.orbiting || target.state != OrbitalStation.StationState.ORBIT)) continue;
             var row = new CompoundTag();
             var action = actionFor(other);
             row.putUUID("id", other.getUniqueId());
@@ -205,6 +206,14 @@ final class Console extends ConsoleInventory {
     private boolean outOfRange(OrbitalStation station, SolarSystem.Body body) {
         return computer.getBlockState().is(BasicStationComputer.BLOCK.get()) && body.getPlanet() != station.orbiting.getPlanet();
     }
+
+    private Component transferRestriction() {
+        if (DockedTravel.active(root)) return Component.literal("This station is already travelling.");
+        if (DockedTravel.plan(root) != null) return null;
+        return Component.literal(Rendezvous.linked(Stations.info(root)) ? "Dock with a rendezvous station before transferring."
+            : "This station cannot start a transfer.");
+    }
+
     private void showFuel(OrbitalStation station) {
         var disk = computer.getItem(0);
         var dest = NavDrives.destination(disk);
@@ -212,9 +221,9 @@ final class Console extends ConsoleInventory {
         if (body == null || station.state != OrbitalStation.StationState.ORBIT) return;
 
         var lines = new ArrayList<Component>();
-        if (outOfRange(station, body)) lines.add(Component.literal("This planet is too far for this computer."));
-        else if (body == station.orbiting) lines.add(Component.literal("Already orbiting this body."));
-        else if (Rendezvous.linked(Stations.info(root))) lines.add(Component.literal("End the rendezvous before transferring."));
+        var restriction = outOfRange(station, body) ? Component.literal("This planet is too far for this computer.")
+            : body == station.orbiting ? Component.literal("Already orbiting this body.") : transferRestriction();
+        if (restriction != null) lines.add(restriction);
         else {
             long now = root.getLevel().getGameTime();
             if (cachedQuote == null || quotedOrigin != station.orbiting || quotedTarget != body || now >= nextFuelCheck) {
@@ -256,7 +265,13 @@ final class Console extends ConsoleInventory {
             return;
         }
         if (body == station.orbiting || station.state != OrbitalStation.StationState.ORBIT
-                || !ItemVOTVdrive.getProcessed(disk) || Rendezvous.linked(Stations.info(root))) { result(false); return; }
+                || !ItemVOTVdrive.getProcessed(disk)) { result(false); return; }
+        var restriction = transferRestriction();
+        if (restriction != null) {
+            flightMessage = restriction;
+            pilot.displayClientMessage(restriction, false);
+            return;
+        }
         station.travelTo(root.getLevel(), body);
         if (station.state == OrbitalStation.StationState.ORBIT) {
             var errors = new ArrayList<Component>();

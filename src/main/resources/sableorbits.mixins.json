@@ -23,7 +23,7 @@
     "DockDummyMixin","RocketMixin",
     "PortMixin",
     "OrbitPhysicsMixin", "EmptyOrbitMixin", "OrbitSpeedMixin",
-    "AssemblerMixin",
+    "AssemblerMixin", "AeronauticsDockMixin",
     "LaunchPadMixin",
     "RocketTargetMixin",
     "EquipmentAccess"

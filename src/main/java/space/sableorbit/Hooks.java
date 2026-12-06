@@ -214,25 +214,46 @@ public final class Hooks {
         }
         LegacyCrew.retry(level);
     }
-    public static boolean travelLocked(MinecraftServer server, OrbitalStation station) {
-        return Rendezvous.stations(server).stream().anyMatch(s -> Stations.nativeStation(s) == station
-            && (Stations.info(s).contains(LooseStations.EXPIRES) || Rendezvous.linked(Stations.info(s))));
+    public static ServerSubLevel travelRoot(ServerLevel level, OrbitalStation station) {
+        for (var part : Stations.loaded(level)) {
+            if (!part.isRemoved() && Stations.root(part) == part && Stations.nativeStation(part) == station) return part;
+        }
+        return null;
     }
 
     public static List<Propulsion> refreshTravelEquipment(ServerLevel level, OrbitalStation station) {
         if (!OrbitSpaces.isolated(level)) return List.of();
-        for (var part : Stations.loaded(level)) {
-            if (Stations.root(part) == part && Stations.nativeStation(part) == station)
-                return Stations.refreshEquipment(station, Flight.group(part));
+        var root = travelRoot(level, station);
+        return root == null ? List.of() : Stations.refreshEquipment(station, Flight.group(root));
+    }
+
+    private static ServerSubLevel orbitalPlot(Level level, BlockPos pos) {
+        return level instanceof ServerLevel && OrbitSpaces.isolated(level)
+            && Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel part ? part : null;
+    }
+
+    public static boolean passengerInTransfer(Level level, BlockPos pos) {
+        var part = orbitalPlot(level, pos);
+        return part != null && DockedTravel.passenger(part);
+    }
+
+    public static boolean suppressRedstoneThruster(Level level, BlockPos pos, Propulsion engine) {
+        var part = orbitalPlot(level, pos);
+        if (part == null) return false;
+        var station = Stations.nativeStation(part);
+        if (station == null) return false;
+        if (DockedTravel.passenger(part)) {
+            if (StationThrusters.burning(engine.getBlockEntity())) engine.endBurn();
+            return true;
         }
-        return List.of();
+        return station.state != OrbitalStation.StationState.ORBIT;
     }
 
     public static OrbitalStation stationInTransfer(Level level, BlockPos pos) {
-        if (!(level instanceof ServerLevel) || !OrbitSpaces.isolated(level)
-                || !(Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel part)) return null;
+        var part = orbitalPlot(level, pos);
+        if (part == null) return null;
         var station = Stations.nativeStation(part);
-        return station != null && station.state != OrbitalStation.StationState.ORBIT ? station : null;
+        return station != null && station.state != OrbitalStation.StationState.ORBIT && !DockedTravel.passenger(part) ? station : null;
     }
 
     public static boolean landedStation(Level level, BlockPos pos) {

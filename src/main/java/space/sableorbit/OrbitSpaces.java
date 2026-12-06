@@ -152,6 +152,15 @@ public final class OrbitSpaces extends SavedData {
     }
 
     static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, String name, Vec3 offset, Collection<ServerPlayer> standingBeforeAssembly) {
+        return transfer(parts, name, offset, standingBeforeAssembly, false);
+    }
+
+    static List<ServerSubLevel> transferDockedReturn(List<ServerSubLevel> parts, String name, Vec3 offset) {
+        return transfer(parts, name, offset, List.of(), true);
+    }
+
+    private static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, String name, Vec3 offset,
+                                                 Collection<ServerPlayer> standingBeforeAssembly, boolean dockedReturn) {
         var server = parts.getFirst().getLevel().getServer();
         var store = data(server);
         var existing = server.forgeGetWorldMap().get(key(name));
@@ -160,7 +169,7 @@ public final class OrbitSpaces extends SavedData {
         var target = existing == null ? open(server, name, !provisional) : existing;
         List<ServerSubLevel> moved = List.of();
         try {
-            moved = Flight.transfer(parts, target, offset, standingBeforeAssembly);
+            moved = Flight.transfer(parts, target, offset, standingBeforeAssembly, dockedReturn);
             return moved;
         } finally {
             if (provisional && moved.isEmpty() && empty(target)) {

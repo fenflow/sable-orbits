@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": ["III","IPI","III"],
+  "key": {"I":{"item":"minecraft:iron_ingot"},"P":{"item":"sableorbits:docking_port_15"}},
+  "result": {"id":"sableorbits:docking_port_20","count":1}
+}
