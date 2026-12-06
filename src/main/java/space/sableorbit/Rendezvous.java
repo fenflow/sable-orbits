@@ -34,7 +34,8 @@ final class Rendezvous {
     static boolean available(ServerSubLevel guest, ServerSubLevel host) {
         var a = Stations.nativeStation(guest);
         var b = Stations.nativeStation(host);
-        return guest != host && current(guest) && current(host) && !linked(Stations.info(guest)) && !Stations.info(host).hasUUID("host")
+        return guest != host && current(guest) && current(host) && !Stations.info(guest).contains(LooseStations.EXPIRES)
+            && !linked(Stations.info(guest)) && !Stations.info(host).hasUUID("host")
             && a != null && b != null && a.orbiting == b.orbiting && a.state == OrbitalStation.StationState.ORBIT && b.state == a.state;
     }
     static CompoundTag entries(CompoundTag tag, String key) {

@@ -4,30 +4,32 @@ import com.ntmspace.orbit.*;
 import com.ntmspace.rocket.ItemVOTVdrive;
 import com.ntmspace.tileentity.station.TileEntityOrbitalStationComputer;
 import com.ntmspace.world.SolarSystem;
-import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.*;
 import net.minecraft.world.entity.player.*;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 import java.util.*;
 
-final class Console extends ChestMenu {
+final class Console extends ConsoleInventory {
     private final ServerPlayer pilot;
     private final ServerSubLevel root;
     private final TileEntityOrbitalStationComputer computer;
     private final UUID verifiedSalt;
     private final Map<Integer,Runnable> buttons = new HashMap<>();
     private int tab, page;
-    private static final int DRIVE = 10;
     static final int FLIGHT_MESSAGE = 22;
     static final int FUEL_PREVIEW = 23;
+    static final int MAP = 6;
     private Component flightMessage;
     private SolarSystem.Body quotedOrigin, quotedTarget;
     private long nextFuelCheck;
@@ -38,7 +40,7 @@ final class Console extends ChestMenu {
     }
 
     private Console(int id, ServerPlayer player, ServerSubLevel root, TileEntityOrbitalStationComputer computer, UUID verifiedSalt) {
-        super(ConsoleMenus.TYPE.get(), id, player.getInventory(), new SimpleContainer(54), 6);
+        super(id, player.getInventory(), computer);
         this.pilot = player;
         this.root = root;
         this.computer = computer;
@@ -68,7 +70,6 @@ final class Console extends ChestMenu {
             button(4, Items.TRIPWIRE_HOOK, PinMenu.MANAGE, () -> PinMenu.manage(pilot, computer));
         if (tab == 3) { team(); return; }
         if (tab == 0) {
-            getContainer().setItem(DRIVE, computer.getItem(0).copy());
             showFuel(station);
             button(9, Items.PAPER, "Insert navigation disk in the next slot →", () -> {});
             button(19, Items.WRITABLE_BOOK, "Write station disk", this::writeDisk);
@@ -81,46 +82,63 @@ final class Console extends ChestMenu {
             }
             return;
         }
-        var tag = Stations.info(root);
-        var list = Rendezvous.stations(pilot.getServer()).stream().filter(s -> s != root)
-            .filter(s -> {
-                var target = Stations.nativeStation(s);
-                return station.state == OrbitalStation.StationState.ORBIT && target != null
-                    && target.state == OrbitalStation.StationState.ORBIT && target.orbiting == station.orbiting;
-            })
-            .filter(s -> tab == 1 || related(s))
-            .sorted(Comparator.comparing(ServerSubLevel::getUniqueId)).toList();
-        page = Math.clamp(page, 0, Math.max(0, (list.size()-1)/5));
-        for (int i = page*5; i < Math.min(list.size(), page*5+5); i++) {
-            var other = list.get(i);
-            int slot = 9 + (i%5)*3;
-            String name = Stations.nativeStation(other).name;
-            if (tab == 1) {
-                if (!Rendezvous.available(root,other)) {
-                    button(slot, Items.GRAY_DYE, name + " · unavailable", () -> {});
-                    continue;
-                }
-                boolean direct = StationAccess.admits(Stations.info(other), pilot.getUUID());
-                if (!direct && !StationAccess.configured(Stations.info(other).getCompound(StationAccess.KEY))) {
-                    button(slot, Items.GRAY_DYE, name + " · Awaiting PIN setup", () -> {});
-                    continue;
-                }
-                button(slot, Items.ENDER_PEARL, name + (direct ? " · Rendezvous" : " · Enter PIN"), () -> {
-                    if (StationAccess.admits(Stations.info(other), pilot.getUUID())) result(Rendezvous.request(pilot, root, other));
-                    else if (Rendezvous.available(root, other) && StationAccess.configured(Stations.info(other).getCompound(StationAccess.KEY)))
-                        PinMenu.visit(pilot, computer, root, other, verifiedSalt);
-                    else pilot.displayClientMessage(Component.literal("This station has no PIN yet."), false);
-                });
-            } else {
-                boolean guest = tag.hasUUID("host");
-                var visit = guest ? tag : Stations.info(other);
-                boolean sent = visit.getBoolean(guest ? "guestLeave" : "hostLeave");
-                boolean pending = visit.getBoolean(guest ? "hostLeave" : "guestLeave");
-                button(slot, Items.LEAD, name + (pending ? " · accept request to leave" : sent ? " · request sent" : " · stop rendezvous"),
-                    () -> result(Rendezvous.leave(pilot,root,other)));
-            }
+        showDirectory(station);
+    }
+
+    private record MapAction(String caption, boolean enabled, boolean leave) {}
+
+    private MapAction actionFor(ServerSubLevel other) {
+        if (other == root) return new MapAction("Your station", false, false);
+        if (related(other)) {
+            boolean guest = Stations.info(root).hasUUID("host");
+            var visit = Stations.info(guest ? root : other);
+            if (visit.getBoolean(guest ? "guestLeave" : "hostLeave")) return new MapAction("Request sent", false, true);
+            if (!guest && !Rendezvous.owner(pilot, root)) return new MapAction("Owner controls departure", false, true);
+            boolean pending = visit.getBoolean(guest ? "hostLeave" : "guestLeave");
+            return new MapAction(pending ? "Accept departure" : "End rendezvous", true, true);
         }
-        pages(list.size());
+        if (!Rendezvous.available(root, other)) return new MapAction("Unavailable", false, false);
+        var tag = Stations.info(other);
+        if (StationAccess.admits(tag, pilot.getUUID())) return new MapAction("Rendezvous", true, false);
+        if (StationAccess.configured(tag.getCompound(StationAccess.KEY))) return new MapAction("Enter PIN", true, false);
+        return new MapAction("Awaiting PIN setup", false, false);
+    }
+
+    private void showDirectory(OrbitalStation station) {
+        var directory = new CompoundTag();
+        directory.putInt("tab", tab);
+        directory.putString("body", station.orbiting.name);
+        var rows = new ListTag();
+        for (var other : Rendezvous.stations(pilot.getServer()).stream()
+                .sorted(Comparator.comparing(ServerSubLevel::getUniqueId)).toList()) {
+            var target = Stations.nativeStation(other);
+            if (other != root && (target.orbiting != station.orbiting || target.state != OrbitalStation.StationState.ORBIT)) continue;
+            var row = new CompoundTag();
+            var action = actionFor(other);
+            row.putUUID("id", other.getUniqueId());
+            row.putString("name", target.name);
+            row.putBoolean("own", other == root);
+            row.putString("action", action.caption);
+            row.putBoolean("enabled", action.enabled);
+            row.putBoolean("leave", action.leave);
+            rows.add(row);
+        }
+        directory.put("stations", rows);
+        var map = new ItemStack(Items.MAP);
+        map.set(DataComponents.CUSTOM_DATA, CustomData.of(directory));
+        getContainer().setItem(MAP, map);
+    }
+
+    void selectStation(ServerPlayer player, UUID id, boolean leave) {
+        if (player.containerMenu != this || !stillValid(player) || (tab != 1 && tab != 2)) return;
+        var other = Rendezvous.stations(player.getServer()).stream().filter(s -> s.getUniqueId().equals(id)).findFirst().orElse(null);
+        if (other == null) return;
+        var action = actionFor(other);
+        if (!action.enabled || action.leave != leave) return;
+        if (leave) result(Rendezvous.leave(player, root, other));
+        else if (StationAccess.admits(Stations.info(other), player.getUUID())) result(Rendezvous.request(player, root, other));
+        else PinMenu.visit(player, computer, root, other, verifiedSalt);
+        if (player.containerMenu == this && stillValid(player)) refresh();
     }
     private void team() {
         var access = Stations.info(root).getCompound(StationAccess.KEY);
@@ -255,32 +273,22 @@ final class Console extends ChestMenu {
     @Override public void clicked(int index, int mouse, ClickType type, Player player) {
         if (player.containerMenu != this) return;
         if (!stillValid(player)) { player.closeContainer(); return; }
-        if (type == ClickType.QUICK_CRAFT || type == ClickType.PICKUP_ALL || type == ClickType.QUICK_MOVE) return;
-        if (index >= 0 && index < 54) {
-            if (type != ClickType.PICKUP) return;
-            if (index == DRIVE && tab == 0) {
-                var held = getCarried();
-                if (!held.isEmpty() && (!(held.getItem() instanceof ItemVOTVdrive) && !BuiltInRegistries.ITEM.getKey(held.getItem()).toString().equals("ntmspace:hard_drive") || held.getCount() != 1)) return;
-                var old = computer.getItem(0);
-                computer.setItem(0, held);
-                flightMessage = null;
-                setCarried(old);
-                computer.setChanged();
-            } else {
-                var action = buttons.get(index);
-                if (action != null) action.run();
-            }
-        } else super.clicked(index, mouse, type, player);
-        if (stillValid(player)) refresh();
-        else player.closeContainer();
+        var previousDisk = computer.getItem(0).copy();
+        super.clicked(index, mouse, type, player);
+        if (!ItemStack.matches(previousDisk, computer.getItem(0))) {
+            flightMessage = null;
+            refresh();
+        }
     }
     @Override public boolean clickMenuButton(Player player,int id) {
         if (player.containerMenu != this || !stillValid(player)) return false;
         var action = buttons.get(id);
         if (action == null) return false;
         action.run();
-        if (stillValid(player)) refresh();
-        else player.closeContainer();
+        if (player.containerMenu == this) {
+            if (stillValid(player)) refresh();
+            else player.closeContainer();
+        }
         return true;
     }
     private int refreshTicks;
@@ -288,7 +296,6 @@ final class Console extends ChestMenu {
         if (++refreshTicks >= 20 && stillValid(pilot)) { refreshTicks = 0; refresh(); }
         super.broadcastChanges();
     }
-    @Override public ItemStack quickMoveStack(Player p, int slot) { return ItemStack.EMPTY; }
 }
 
 

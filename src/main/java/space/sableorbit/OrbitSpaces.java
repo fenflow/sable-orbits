@@ -34,6 +34,7 @@ public final class OrbitSpaces extends SavedData {
     private int unloadBudgetTick = -1;
     private int unloadsRemaining;
     final CompoundTag addresses = new CompoundTag();
+    final CompoundTag derelictOrbits = new CompoundTag();
     private byte[] pinKey = new byte[0];
     byte[] pinKey() {
         if (pinKey.length == 0) {
@@ -49,6 +50,7 @@ public final class OrbitSpaces extends SavedData {
         for (var name : tag.getCompound("parked").getAllKeys()) if (data.names.contains(name)) data.parked.add(name);
         data.pinKey = tag.getByteArray("pinKey");
         data.addresses.merge(tag.getCompound("addresses"));
+        data.derelictOrbits.merge(tag.getCompound("derelictOrbits"));
         return data;
     }
     static OrbitSpaces data(MinecraftServer server) {
@@ -57,6 +59,7 @@ public final class OrbitSpaces extends SavedData {
     @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         tag.putByteArray("pinKey", pinKey.clone());
         tag.put("addresses",addresses.copy());
+        tag.put("derelictOrbits", derelictOrbits.copy());
         names.forEach(name -> tag.putBoolean(name, true));
         var savedParked = new CompoundTag();
         parked.forEach(name -> savedParked.putBoolean(name, true));

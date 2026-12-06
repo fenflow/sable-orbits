@@ -19,7 +19,9 @@ import java.util.UUID;
 
 final class PinMenu extends AbstractContainerMenu {
     static final String SETUP = "Set a PIN code";
-    static final String MANAGE = "Manage station PIN";
+    static final String MANAGE = "Station access";
+    static final int MAX_NAME = 48;
+    String stationName = "";
     static final String UNLOCK = "Enter station computer PIN";
     private enum Mode { SETUP, MANAGE, UNLOCK, VISIT }
     private final Mode mode;
@@ -35,6 +37,12 @@ final class PinMenu extends AbstractContainerMenu {
     private static final java.util.Map<ServerPlayer, Long> retryAfter = new java.util.WeakHashMap<>();
 
     PinMenu(int id) { this(id, Mode.SETUP, null, null, null, null, null); }
+
+    static PinMenu clientMenu(int id, net.minecraft.world.entity.player.Inventory inventory, RegistryFriendlyByteBuf data) {
+        var menu = new PinMenu(id);
+        if (data != null && data.isReadable()) menu.stationName = data.readUtf(MAX_NAME);
+        return menu;
+    }
 
     private PinMenu(int id, Mode mode, TileEntityOrbitalStationComputer computer, ServerSubLevel source,
                     ServerSubLevel destination, UUID actor, UUID verifiedSalt) {
@@ -71,15 +79,18 @@ final class PinMenu extends AbstractContainerMenu {
         var access = location.tag().getCompound(StationAccess.KEY);
         var actor = player.getUUID();
         if (!StationAccess.canManage(access, actor)) return false;
+        var station = location.root() == null ? null : Stations.nativeStation(location.root());
+        String name = station == null ? access.getString("name") : station.name;
         player.openMenu(new SimpleMenuProvider((id, inv, p) -> {
             var menu = new PinMenu(id, Mode.MANAGE, computer, location.root(), null, actor, null);
             menu.editingSalt = access.getUUID("salt");
             var pin = StationAccess.ownerPin(player.getServer(), access, actor);
             menu.displayedPin.set(StationAccess.validPin(pin) ? Integer.parseInt(pin) + 1 : -1);
-            if (computer.getBlockState().is(com.ntmspace.registry.StationBlocks.ORBITAL_STATION_COMPUTER.get()))
+            if (!location.tag().contains(LooseStations.EXPIRES)
+                    && computer.getBlockState().is(com.ntmspace.registry.StationBlocks.ORBITAL_STATION_COMPUTER.get()))
                 menu.publicSetting.set(StationAccess.publicRendezvous(location.tag()) ? 2 : 1);
             return menu;
-        }, Component.literal(MANAGE)));
+        }, Component.literal(MANAGE)), buf -> buf.writeUtf(net.minecraft.util.StringUtil.truncateStringIfNecessary(name, MAX_NAME, false), MAX_NAME));
         return true;
     }
 
@@ -105,12 +116,39 @@ final class PinMenu extends AbstractContainerMenu {
     }
 
     int publicSetting() { return publicSetting.get(); }
+
+    static boolean validName(String name) {
+        return !name.isBlank() && name.length() <= MAX_NAME && name.codePoints().noneMatch(c ->
+            c == 0x00a7 || Character.isISOControl(c) || Character.getType(c) == Character.FORMAT
+            || Character.getType(c) == Character.LINE_SEPARATOR || Character.getType(c) == Character.PARAGRAPH_SEPARATOR);
+    }
+
+    boolean rename(ServerPlayer player, String value) {
+        if (player.containerMenu != this || mode != Mode.MANAGE || !stillValid(player) || !validName(value)) return false;
+        var location = StationAccess.locate(computer);
+        var access = location.tag().getCompound(StationAccess.KEY);
+        if (location.root() != source || !StationAccess.canManage(access, actor) || !editingSalt.equals(access.getUUID("salt"))) return false;
+        var station = source == null ? null : Stations.nativeStation(source);
+        if (source != null && station == null) return false;
+        String name = value.strip();
+        access.putString("name", name);
+        if (station != null) {
+            station.name = name;
+            com.ntmspace.orbit.StationData.get(player.getServer()).setDirty();
+            Rendezvous.saveRoot(source);
+        }
+        computer.setChanged();
+        error.set(5);
+        player.displayClientMessage(Component.literal("Station renamed to " + name), true);
+        return true;
+    }
     @Override public boolean clickMenuButton(Player player, int id) {
         if (mode != Mode.MANAGE || player.containerMenu != this || !stillValid(player) || id < 0 || id > 1
                 || !computer.getBlockState().is(com.ntmspace.registry.StationBlocks.ORBITAL_STATION_COMPUTER.get())) return false;
         var location = StationAccess.locate(computer);
         var access = location.tag().getCompound(StationAccess.KEY);
-        if (location.root() != source || !StationAccess.canManage(access, player.getUUID()) || !editingSalt.equals(access.getUUID("salt"))) return false;
+        if (location.root() != source || location.tag().contains(LooseStations.EXPIRES)
+                || !StationAccess.canManage(access, player.getUUID()) || !editingSalt.equals(access.getUUID("salt"))) return false;
         access.putBoolean("publicRendezvous", id == 1);
         publicSetting.set(id + 1);
         computer.setChanged();
@@ -180,6 +218,20 @@ final class PinMenu extends AbstractContainerMenu {
     }
 
     @Override public ItemStack quickMoveStack(Player player, int index) { return ItemStack.EMPTY; }
+
+    record Rename(int menu, String name) implements CustomPacketPayload {
+        private static final Type<Rename> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("sableorbits", "rename_station"));
+        private static final StreamCodec<RegistryFriendlyByteBuf, Rename> CODEC = StreamCodec.of(
+            (buf, value) -> { buf.writeVarInt(value.menu); buf.writeUtf(value.name, MAX_NAME); },
+            buf -> new Rename(buf.readVarInt(), buf.readUtf(MAX_NAME)));
+        public Type<Rename> type() { return TYPE; }
+        static void register(RegisterPayloadHandlersEvent event) {
+            event.registrar("3").playToServer(TYPE, CODEC, (value, ctx) -> {
+                if (ctx.player() instanceof ServerPlayer p && p.containerMenu instanceof PinMenu menu && menu.containerId == value.menu)
+                    menu.rename(p, value.name);
+            });
+        }
+    }
 
     record Submit(int menu, String pin) implements CustomPacketPayload {
         static final Type<Submit> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("sableorbits", "station_pin"));

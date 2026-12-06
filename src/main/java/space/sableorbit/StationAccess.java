@@ -126,7 +126,7 @@ final class StationAccess {
     }
 
     static boolean publicRendezvous(CompoundTag tag) {
-        return !tag.contains(KEY) || tag.getCompound(KEY).getBoolean("publicRendezvous");
+        return tag.contains(LooseStations.EXPIRES) || !tag.contains(KEY) || tag.getCompound(KEY).getBoolean("publicRendezvous");
     }
 
     static boolean admits(CompoundTag tag, UUID actor) {

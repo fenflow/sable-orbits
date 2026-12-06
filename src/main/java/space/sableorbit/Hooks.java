@@ -215,7 +215,8 @@ public final class Hooks {
         LegacyCrew.retry(level);
     }
     public static boolean travelLocked(MinecraftServer server, OrbitalStation station) {
-        return Rendezvous.stations(server).stream().anyMatch(s -> Stations.nativeStation(s) == station && Rendezvous.linked(Stations.info(s)));
+        return Rendezvous.stations(server).stream().anyMatch(s -> Stations.nativeStation(s) == station
+            && (Stations.info(s).contains(LooseStations.EXPIRES) || Rendezvous.linked(Stations.info(s))));
     }
 
     public static List<Propulsion> refreshTravelEquipment(ServerLevel level, OrbitalStation station) {
