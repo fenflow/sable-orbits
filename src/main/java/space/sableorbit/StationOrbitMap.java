@@ -1,11 +1,14 @@
 package space.sableorbit;
 
 import com.ntmspace.world.SolarSystem;
+import dev.golem.core.render.Sky;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import space.sableorbit.mixin.MapSkyAccess;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +21,16 @@ final class StationOrbitMap {
     private static final double TURN = 2 * Math.PI;
     private static final double ELEVATION = .32, ROLL = .12;
     private static final int ACCENT = 0xff71e3e3;
+    private static final Sky.Texture STATION_STAR = Sky.Texture.of("ntmspace", "textures/misc/space/station.png");
+    private static final int STAR_RADIUS = 8;
+    // Golem's textured quads take x, y, z, u, v per corner.
+    private static final float[] STAR_QUAD = {
+        -STAR_RADIUS, -STAR_RADIUS, 0, 0, 0,
+        -STAR_RADIUS,  STAR_RADIUS, 0, 0, 1,
+         STAR_RADIUS,  STAR_RADIUS, 0, 1, 1,
+         STAR_RADIUS, -STAR_RADIUS, 0, 1, 0
+    };
+    private float[] starVertices = new float[0];
     private List<Contact> contacts = List.of();
     private Contact selected;
     private final StationMapPlanet planet = new StationMapPlanet();
@@ -44,6 +57,11 @@ final class StationOrbitMap {
         }
         var previous = selected;
         contacts = List.copyOf(next);
+        if (starVertices.length != contacts.size() * STAR_QUAD.length) {
+            starVertices = new float[contacts.size() * STAR_QUAD.length];
+            for (int offset = 0; offset < starVertices.length; offset += STAR_QUAD.length)
+                System.arraycopy(STAR_QUAD, 0, starVertices, offset, STAR_QUAD.length);
+        }
         for (int i = 0; i < contacts.size(); i++) {
             if (contacts.get(i).own()) homeAngle = TURN * i / contacts.size();
         }
@@ -89,7 +107,7 @@ final class StationOrbitMap {
     Contact pick(double mx, double my) {
         if (mx < x || mx >= x + width || my < y || my >= y + height) return null;
         Contact best = null;
-        double distance = 36;
+        double distance = STAR_RADIUS * STAR_RADIUS;
         for (int i=0; i<contacts.size(); i++) {
             var pos = marker(i);
             double squared = (mx-pos.x)*(mx-pos.x) + (my-pos.y)*(my-pos.y);
@@ -123,25 +141,19 @@ final class StationOrbitMap {
             arc(g, Math.PI/2, 3*Math.PI/2, 0xff235159);
         });
         double yaw = camera();
-        planet.draw(g, bodyX(), bodyY(), radius() * .61, yaw - homeAngle, (float)(ticks - Math.floor(ticks)));
+        float partialTick = (float)(ticks - Math.floor(ticks));
+        planet.draw(g, bodyX(), bodyY(), radius() * .61, yaw - homeAngle, partialTick);
         var hovered = pick(mx,my);
+        g.drawManaged(() -> arc(g, -Math.PI/2, Math.PI/2, 0xff408d98));
+        drawStationStars(g, partialTick);
         g.drawManaged(() -> {
-            arc(g, -Math.PI/2, Math.PI/2, 0xff408d98);
             for (int i=0; i<contacts.size(); i++) {
-                double theta = TURN*i/contacts.size() - yaw;
-                var p = orbit(theta);
                 var contact = contacts.get(i);
-                int color = contact.equals(selected) || contact.equals(hovered) ? ACCENT
-                    : Math.cos(theta) > 0 ? 0xffeef9ff : 0xffabd0d9;
-                // Hollow far-side markers remain selectable through the planet.
-                g.hLine(p.x-1,p.x+1,p.y-2,color);
-                g.hLine(p.x-1,p.x+1,p.y+2,color);
-                g.vLine(p.x-2,p.y-1,p.y+1,color);
-                g.vLine(p.x+2,p.y-1,p.y+1,color);
-                if (Math.cos(theta)>0) g.fill(p.x-1,p.y-1,p.x+2,p.y+2,color);
-                if (contact.equals(selected)) for (int sx : new int[]{-1,1}) for (int sy : new int[]{-1,1}) {
-                    g.hLine(p.x+sx*6,p.x+sx*4,p.y+sy*6,color);
-                    g.vLine(p.x+sx*6,p.y+sy*4,p.y+sy*6,color);
+                if (!contact.equals(selected) && !contact.equals(hovered)) continue;
+                var p = marker(i);
+                for (int sx : new int[]{-1,1}) for (int sy : new int[]{-1,1}) {
+                    g.hLine(p.x+sx*STAR_RADIUS,p.x+sx*(STAR_RADIUS-2),p.y+sy*STAR_RADIUS,ACCENT);
+                    g.vLine(p.x+sx*STAR_RADIUS,p.y+sy*(STAR_RADIUS-2),p.y+sy*STAR_RADIUS,ACCENT);
                 }
             }
         });
@@ -154,6 +166,26 @@ final class StationOrbitMap {
             g.drawString(font,name,box.x+(w-font.width(name))/2,box.y+3,0xffeff6fa,false);
         }
         g.disableScissor();
+    }
+
+    private void drawStationStars(GuiGraphics g, float partialTick) {
+        if (contacts.isEmpty()) return;
+        for (int i = 0; i < contacts.size(); i++) {
+            var p = marker(i);
+            int offset = i * STAR_QUAD.length;
+            for (int corner = 0; corner < STAR_QUAD.length; corner += 5) {
+                starVertices[offset + corner] = p.x + STAR_QUAD[corner];
+                starVertices[offset + corner + 1] = p.y + STAR_QUAD[corner + 1];
+            }
+        }
+        // Use the same texture, additive shader and tint as CelestialSkyObjects.station.
+        var level = Minecraft.getInstance().level;
+        var sky = MapSkyAccess.sableorbits$create(level, g.pose(), partialTick, level.getTimeOfDay(partialTick), level.getMoonPhase());
+        try {
+            sky.texturedQuads(STATION_STAR, Sky.Blend.ADDITIVE, .8f, 1, 1, 1, starVertices);
+        } finally {
+            ((MapSkyAccess)(Object)sky).sableorbits$end();
+        }
     }
 
     private void arc(GuiGraphics g, double from, double to, int color) {
