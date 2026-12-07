@@ -104,7 +104,7 @@ final class StationAccess {
 
     static void adoptComputer(ServerSubLevel root, List<ServerSubLevel> parts) {
         var tag = Stations.info(root);
-        if (tag.getCompound(KEY).hasUUID("owner")) return;
+        if (tag.contains(LooseStations.EXPIRES) || tag.getCompound(KEY).hasUUID("owner")) return;
         var placement = earliest(parts);
         if (placement != null && placement.hasUUID("owner")) {
             tag.put(KEY, placement.copy());
@@ -235,6 +235,12 @@ final class StationAccess {
             level.getServer().tell(new net.minecraft.server.TickTask(level.getServer().getTickCount(), () -> {
                 if (!event.isCanceled() && level.getBlockEntity(computer.getBlockPos()) == computer) {
                     var location = locate(computer);
+                    if (DerelictStatus.remaining(location.root) >= 0) {
+                        computer.getPersistentData().remove(PREFLIGHT);
+                        computer.setChanged();
+                        Hooks.computer(player, computer.getBlockPos());
+                        return;
+                    }
                     claim(location.tag, player.getUUID(), level.getServer().overworld().getGameTime());
                     computer.setChanged();
                     if (location.root != null) {

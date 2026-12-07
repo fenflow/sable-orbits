@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "powered=false": { "model": "sableorbits:block/station_trigger" },
+    "powered=true": { "model": "sableorbits:block/station_trigger_powered" }
+  }
+}

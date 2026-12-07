@@ -1,0 +1,200 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.api.file.FileSystemOperations
+
+abstract class OracleIndexResources extends DefaultTask {
+    @Inject
+    abstract FileSystemOperations getFileSystemOperations()
+}
+
+final class OracleCraftingRecipes implements Closeable {
+    private static final Map<String, String> VANILLA_TAG_EXAMPLES = [
+            'minecraft:planks': 'minecraft:oak_planks',
+            'minecraft:stone_bricks': 'minecraft:stone_bricks'
+    ]
+    private final List<ZipFile> mods
+    private final File localData
+
+    OracleCraftingRecipes(List<File> jars, File localData) {
+        mods = jars.findAll { it.isFile() }.collect { new ZipFile(it) }
+        this.localData = localData
+    }
+
+    String render(String id) {
+        def (namespace, name) = id.split(':', 2)
+        def recipe = resources("${namespace}/recipe/${name}.json").find()
+        if (!(recipe?.type in ['minecraft:crafting_shaped', 'minecraft:crafting_shapeless'])) return ''
+
+        def shapeless = recipe.type == 'minecraft:crafting_shapeless'
+        def slots = Collections.nCopies(9, '').collect()
+        if (shapeless) {
+            recipe.ingredients.eachWithIndex { ingredient, index -> slots[index] = item(ingredient) }
+        } else {
+            recipe.pattern.eachWithIndex { row, y ->
+                row.toList().eachWithIndex { symbol, x ->
+                    if (symbol != ' ') slots[y * 3 + x] = item(recipe.key[symbol])
+                }
+            }
+        }
+        if (slots.any { it == null } || !recipe.result?.id) return ''
+        def grid = JsonOutput.toJson(slots)
+        def label = shapeless ? '\n\n*Shapeless recipe. Arrange the ingredients in any order.*' : ''
+        return "<CraftingRecipe slots={${grid}} result=\"${recipe.result.id}\" count={${recipe.result.count ?: 1}} />${label}"
+    }
+
+    private String item(def ingredient, Set<String> visited = [] as Set) {
+        if (ingredient instanceof List) {
+            return ingredient.findResult { item(it, visited) }
+        }
+        if (ingredient?.item) return ingredient.item
+        if (!ingredient?.tag || !visited.add(ingredient.tag)) return null
+        def example = VANILLA_TAG_EXAMPLES[ingredient.tag]
+        if (example != null) return example
+
+        def (namespace, name) = ingredient.tag.split(':', 2)
+        return resources("${namespace}/tags/item/${name}.json").findResult { tag ->
+            tag.values.findResult { entry ->
+                def id = entry instanceof Map ? entry.id : entry
+                id.startsWith('#') ? item([tag: id.substring(1)], visited) : id
+            }
+        }
+    }
+
+    private List resources(String path) {
+        def parser = new JsonSlurper()
+        def resource = new File(localData, path)
+        def matches = resource.isFile() ? [parser.parse(resource)] : []
+        mods.each { archive ->
+            def entry = archive.getEntry("data/${path}")
+            if (entry != null) {
+                archive.getInputStream(entry).withCloseable { matches.add(parser.parse(it)) }
+            }
+        }
+        return matches
+    }
+
+    @Override
+    void close() {
+        mods.each { it.close() }
+    }
+}
+
+def guidePages = fileTree('src/main/resources/assets/sableorbits/guides/sableorbits/guide') {
+    include '**/*.md'
+}
+def guideFigures = fileTree(new File(guidePages.dir, 'figures'))
+def recipeJars = files('.deps/hbm.jar', '.deps/ntmspace.jar')
+def localData = file('src/main/resources/data')
+def oracleResources = layout.buildDirectory.dir('generated/oracleIndex')
+
+def generateOracleIndex = tasks.register('generateOracleIndex', OracleIndexResources) {
+    inputs.files(guidePages).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(guideFigures).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(recipeJars, fileTree(localData) { include '**/recipe/**/*.json', '**/tags/item/**/*.json' })
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(oracleResources)
+    def fileOps = fileSystemOperations
+
+    doLast {
+        def guideRoot = guidePages.dir.toPath()
+        def pages = [:]
+        def itemPages = [:]
+        def pageLinks = /(?<=\]\()([a-z0-9_.\/-]+)\.md(?=[)#])/
+        def figureLinks = /(?<=\]\()\.\.\/figures\/([a-z0-9_.-]+)(?=\))/
+        def recipeTags = /(?m)^<Recipe id="([a-z0-9_.-]+:[a-z0-9_\/.\-]+)"(?: fallbackText="[^"]*")?\s*\/>$/
+
+        guidePages.each { source ->
+            def path = guideRoot.relativize(source.toPath()).toString().replace('\\', '/')
+            def parts = source.getText('UTF-8').replace('\r\n', '\n').split('(?m)^---\n', 3)
+            if (parts.length != 3 || parts[0]) {
+                throw new GradleException("Missing guide frontmatter in ${path}")
+            }
+
+            def metadata = parts[1]
+            def title = (metadata =~ /(?m)^  title: (.+)$/)
+            def position = (metadata =~ /(?m)^  position: ([0-9]+)$/)
+            if (!title.find() || !position.find()) {
+                throw new GradleException("Missing guide title or position in ${path}")
+            }
+
+            def items = (metadata =~ /(?m)^  - ([a-z0-9_.-]+:[a-z0-9_\/.\-]+)$/).collect { it[1] }
+            items.each { item ->
+                def previous = itemPages.putIfAbsent(item, path)
+                if (previous != null) {
+                    throw new GradleException("Guide item ${item} is assigned in ${previous} and ${path}")
+                }
+            }
+            def titleText = title.group(1).replaceFirst(/^(['"])(.*)\1$/, '$2')
+            pages[path] = [title: titleText, position: position.group(1).toInteger(), items: items, body: parts[2]]
+        }
+
+        pages.each { path, page ->
+            def parent = guideRoot.resolve(path).parent
+            (page.body =~ pageLinks).each { match ->
+                def target = guideRoot.relativize(parent.resolve(match[1] + '.md').normalize())
+                        .toString().replace('\\', '/')
+                if (!pages.containsKey(target)) {
+                    throw new GradleException("Broken guide link from ${path} to ${target}")
+                }
+            }
+            (page.body =~ figureLinks).each { match ->
+                if (!new File(guideFigures.dir, match[1]).isFile()) {
+                    throw new GradleException("Missing figure in ${path}: ${match[1]}")
+                }
+            }
+        }
+
+        def output = oracleResources.get().asFile
+        fileOps.delete { delete output }
+        def book = new File(output, 'assets/oracle_index/books/sableorbits')
+        fileOps.copy {
+            from guideFigures
+            into new File(book, 'assets/sableorbits/figures')
+        }
+        def write = { File target, String content ->
+            target.parentFile.mkdirs()
+            target.setText(content, 'UTF-8')
+        }
+        def writeJson = { File target, Map data ->
+            write(target, JsonOutput.prettyPrint(JsonOutput.toJson(data)) + '\n')
+        }
+        writeJson(new File(book, 'sinytra-wiki.json'), [schema: '1', id: 'sableorbits', modid: 'sableorbits'])
+
+        // Oracle uses folder navigation and an inline item list in each page's frontmatter.
+        def navigation = [:].withDefault { [:] }
+        navigation['']['index.mdx'] = pages['index.md'].title
+        pages.findAll { path, page -> path.endsWith('/index.md') }.each { path, page ->
+            navigation[path - '/index.md']['index.mdx'] = page.title
+        }
+        new OracleCraftingRecipes(recipeJars.files.toList(), localData).withCloseable { recipes ->
+            pages.sort { first, second ->
+                (first.value.position <=> second.value.position) ?: (first.key <=> second.key)
+            }.each { path, page ->
+                def relative = java.nio.file.Path.of(path)
+                def directory = relative.parent?.toString()?.replace('\\', '/') ?: ''
+                def filename = relative.fileName.toString().replaceFirst(/\.md$/, '.mdx')
+                if (directory && filename == 'index.mdx') {
+                    def parent = relative.parent.parent?.toString()?.replace('\\', '/') ?: ''
+                    navigation[parent][relative.parent.fileName.toString()] = page.title
+                }
+                navigation[directory][filename] = page.title
+
+                def itemLine = page.items ? "related_items: [${page.items.join(', ')}]\n" : ''
+                def body = page.body.replaceAll(pageLinks, '$1.mdx')
+                        .replaceAll(figureLinks, '@sableorbits:figures/$1')
+                        .replaceAll(recipeTags) { match, id -> recipes.render(id) }
+                write(new File(book, "docs/${directory ? directory + '/' : ''}${filename}"),
+                        "---\ntitle: ${page.title}\n${itemLine}---\n${body}")
+            }
+        }
+        navigation.each { directory, entries ->
+            writeJson(new File(book, "docs/${directory ? directory + '/' : ''}_meta.json"), entries)
+        }
+    }
+}
+
+tasks.named('processResources') {
+    from(generateOracleIndex)
+}

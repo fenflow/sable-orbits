@@ -5,7 +5,6 @@ import com.hbm.tileentity.MachineCore;
 import com.ntmspace.orbit.OrbitalStation;
 import com.ntmspace.orbit.Propulsion;
 import com.ntmspace.tileentity.station.TileEntityMachineHTR3;
-import com.ntmspace.tileentity.station.TileEntityMachineHTRF4;
 import com.ntmspace.tileentity.station.TileEntityMachineHTRNeo;
 import com.ntmspace.tileentity.station.TileEntityMachineLPW2Space;
 import com.ntmspace.tileentity.station.TileEntityXenonThruster;
@@ -48,7 +47,6 @@ public final class StationThrusters {
             case EngineTile missile -> missile.transferBurn();
             case TileEntityXenonThruster thruster -> thruster.isOn;
             case TileEntityMachineHTR3 thruster -> thruster.isOn;
-            case TileEntityMachineHTRF4 thruster -> thruster.isOn;
             case TileEntityMachineHTRNeo thruster -> thruster.isOn;
             case TileEntityMachineLPW2Space thruster -> thruster.isOn;
             case null, default -> false;

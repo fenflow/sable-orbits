@@ -155,12 +155,12 @@ public final class OrbitSpaces extends SavedData {
         return transfer(parts, name, offset, standingBeforeAssembly, false);
     }
 
-    static List<ServerSubLevel> transferDockedReturn(List<ServerSubLevel> parts, String name, Vec3 offset) {
+    static List<ServerSubLevel> separate(List<ServerSubLevel> parts, String name, Vec3 offset) {
         return transfer(parts, name, offset, List.of(), true);
     }
 
     private static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, String name, Vec3 offset,
-                                                 Collection<ServerPlayer> standingBeforeAssembly, boolean dockedReturn) {
+                                                 Collection<ServerPlayer> standingBeforeAssembly, boolean separating) {
         var server = parts.getFirst().getLevel().getServer();
         var store = data(server);
         var existing = server.forgeGetWorldMap().get(key(name));
@@ -169,7 +169,7 @@ public final class OrbitSpaces extends SavedData {
         var target = existing == null ? open(server, name, !provisional) : existing;
         List<ServerSubLevel> moved = List.of();
         try {
-            moved = Flight.transfer(parts, target, offset, standingBeforeAssembly, dockedReturn);
+            moved = Flight.transfer(parts, target, offset, standingBeforeAssembly, separating);
             return moved;
         } finally {
             if (provisional && moved.isEmpty() && empty(target)) {
@@ -222,16 +222,21 @@ public final class OrbitSpaces extends SavedData {
             var biome = server.registryAccess().registryOrThrow(Registries.BIOME).getHolderOrThrow(ResourceKey.create(Registries.BIOME, Orbit.ORBIT.location()));
             stem = new net.minecraft.world.level.dimension.LevelStem(type, new com.ntmspace.orbit.OrbitChunkGenerator(new net.minecraft.world.level.biome.FixedBiomeSource(biome)));
         }
-        var worldData = server.getWorldData();
-        var level = new ServerLevel(server, net.minecraft.Util.backgroundExecutor(), ((space.sableorbit.mixin.ServerAccess)server).sableorbits$storage(),
-            new DerivedLevelData(worldData, worldData.overworldData()), key, stem,
-            LoggerChunkProgressListener.createFromGameruleRadius(0), server.overworld().isDebug(),
-            BiomeManager.obfuscateSeed(server.overworld().getSeed()), List.of(), false, server.overworld().getRandomSequences());
+        var level = newLevel(server, key, stem, server.overworld().isDebug());
         server.forgeGetWorldMap().put(key, level);
         server.markWorldsDirty();
         if (remember) data(server).remember(name);
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
         return level;
+    }
+
+    static ServerLevel newLevel(MinecraftServer server, ResourceKey<Level> key, net.minecraft.world.level.dimension.LevelStem stem,
+                                boolean debug) {
+        var worldData = server.getWorldData();
+        return new ServerLevel(server, net.minecraft.Util.backgroundExecutor(), ((space.sableorbit.mixin.ServerAccess)server).sableorbits$storage(),
+            new DerivedLevelData(worldData, worldData.overworldData()), key, stem,
+            LoggerChunkProgressListener.createFromGameruleRadius(0), debug,
+            BiomeManager.obfuscateSeed(server.overworld().getSeed()), List.of(), false, server.overworld().getRandomSequences());
     }
 
     private void remember(String name) {

@@ -28,8 +28,10 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
     private final Map<StationOrbitMap.Contact,Button> contactButtons = new LinkedHashMap<>();
     private List<StationOrbitMap.Contact> directoryRows = List.of();
     private CustomData mapData = CustomData.EMPTY;
+    private UUID expandedGroup;
+    private String rendezvousQuote = "";
     private boolean directory;
-    private int mapPage;
+    private int directoryOffset;
     private Button mapAction;
     private int activeTab;
     private static final int ROWS = 4;
@@ -54,6 +56,7 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
     @SubscribeEvent public static void register(RegisterMenuScreensEvent e) {
         e.register(ConsoleMenus.PIN.get(),PinScreen::new);
         e.register(ConsoleMenus.TYPE.get(),ConsoleScreen::new);
+        e.register(ConsoleMenus.DERELICT.get(),DerelictScreen::new);
         e.register(FuselageMenu.TYPE.get(), FuselageScreen::new);
         e.register(SolidFuselageMenu.TYPE.get(), SolidFuselageScreen::new);
     }
@@ -93,10 +96,11 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
         var directoryTag = data.copyTag();
         map.update(directoryTag);
         activeTab = flight ? 0 : directory ? directoryTag.getInt("tab") : 3;
-        directoryRows = map.contacts().stream().sorted(Comparator
-            .comparingInt((StationOrbitMap.Contact c) -> activeTab == 2 && c.leave() ? -1 : c.own() ? 0 : 1)
-            .thenComparing(StationOrbitMap.Contact::name, String.CASE_INSENSITIVE_ORDER)).toList();
-        if (!directory) mapPage = 0;
+        rendezvousQuote = directoryTag.getString("rendezvousQuote");
+        if (!directory) {
+            directoryOffset = 0;
+            expandedGroup = null;
+        }
         int tabWidth = (imageWidth-16)/5;
         button(0,8,17,tabWidth-2,"Flight");
         button(1,8+tabWidth,17,tabWidth-2,"Stations");
@@ -115,17 +119,20 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
             }
         } else if (directory) {
             map.bounds(leftPos+174, topPos+35, imageWidth-180, 182);
-            mapPage = Math.clamp(mapPage, 0, Math.max(0,(directoryRows.size()-1)/ROWS));
-            for (int i=mapPage*ROWS; i<Math.min(directoryRows.size(), (mapPage+1)*ROWS); i++) {
+            directoryRows = visibleContacts();
+            directoryOffset = Math.clamp(directoryOffset, 0, lastDirectoryOffset());
+            for (int i=directoryOffset; i<Math.min(directoryRows.size(), directoryOffset+ROWS); i++) {
                 var contact = directoryRows.get(i);
-                var row = Button.builder(Component.literal(contact.name()), b -> selectContact(contact))
-                    .bounds(leftPos+8,topPos+46+(i%ROWS)*16,159,15)
-                    .tooltip(Tooltip.create(Component.literal(contact.name() + " · " + contact.action()))).build();
+                int indent = contact.child() ? 12 : 0;
+                int width = 159-indent;
+                var row = Button.builder(Component.literal(contactLabel(contact, width)), b -> selectContact(contact))
+                    .bounds(leftPos+8+indent,topPos+46+(i-directoryOffset)*16,width,15)
+                    .tooltip(Tooltip.create(contactTooltip(contact))).build();
                 contactButtons.put(contact,addRenderableWidget(row));
             }
             if (directoryRows.size()>ROWS) {
-                mapPageButton(8, "Back", -1).active = mapPage>0;
-                mapPageButton(120, "Next", 1).active = (mapPage+1)*ROWS<directoryRows.size();
+                mapPageButton(8, "Back", -ROWS).active = directoryOffset>0;
+                mapPageButton(120, "Next", ROWS).active = directoryOffset<lastDirectoryOffset();
             }
             if (map.selected()!=null) {
                 mapAction = addRenderableWidget(Button.builder(Component.empty(),b -> {
@@ -148,18 +155,61 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
             if (!label(53).isEmpty()) button(53,imageWidth-62,125,54,"Next");
         }
     }
+    private List<StationOrbitMap.Contact> visibleContacts() {
+        var ownGroup = map.contacts().stream().filter(StationOrbitMap.Contact::own)
+            .map(StationOrbitMap.Contact::group).findFirst().orElse(null);
+        var byName = Comparator.comparing(StationOrbitMap.Contact::name, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(StationOrbitMap.Contact::id);
+        var parents = map.contacts().stream().filter(c -> !c.child())
+            .sorted(Comparator.comparing((StationOrbitMap.Contact c) -> !c.id().equals(ownGroup)).thenComparing(byName)).toList();
+        var visible = new ArrayList<StationOrbitMap.Contact>();
+        for (var parent : parents) {
+            visible.add(parent);
+            if (parent.id().equals(expandedGroup)) map.contacts().stream()
+                .filter(c -> parent.id().equals(c.parent())).sorted(byName).forEach(visible::add);
+        }
+        return visible;
+    }
+    private boolean hasChildren(StationOrbitMap.Contact contact) {
+        return !contact.child() && map.contacts().stream().anyMatch(c -> contact.id().equals(c.parent()));
+    }
+    private String contactLabel(StationOrbitMap.Contact contact, int width) {
+        String prefix = hasChildren(contact) ? (contact.id().equals(expandedGroup) ? "▾ " : "▸ ") : "";
+        String suffix = contact.derelict() ? " · " + DerelictStatus.formatTime(contact.remaining()) : "";
+        return prefix + font.plainSubstrByWidth(contact.name(), width-8-font.width(prefix)-font.width(suffix)) + suffix;
+    }
+    private Component contactTooltip(StationOrbitMap.Contact contact) {
+        var tooltip = Component.literal(contact.name()).append("\n").append(contact.action());
+        if (contact.derelict()) tooltip.append("\n").append(StationOrbitMap.remainingLabel(contact));
+        if (contact.enabled() && !contact.leave() && !rendezvousQuote.isEmpty()) tooltip.append("\n").append(rendezvousQuote);
+        return tooltip;
+    }
+    private int lastDirectoryOffset() { return Math.max(0,directoryRows.size()-ROWS); }
     private Button mapPageButton(int x, String caption, int step) {
         return addRenderableWidget(Button.builder(Component.literal(caption), b -> {
-            mapPage += step;
+            directoryOffset += step;
             previous = List.of();
             rebuild();
         }).bounds(leftPos+x, topPos+112, 47, 14).build());
     }
     private void selectContact(StationOrbitMap.Contact contact) {
+        var previousGroup = expandedGroup;
+        if (contact.child()) expandedGroup = contact.group();
+        else if (hasChildren(contact) && (!contact.id().equals(expandedGroup) || !contact.equals(map.selected())))
+            expandedGroup = contact.id();
+        else expandedGroup = null;
+
         map.select(contact);
-        int page = directoryRows.indexOf(contact)/ROWS;
-        if (page != mapPage) {
-            mapPage = page;
+        boolean changedGroup = !Objects.equals(previousGroup, expandedGroup);
+        if (changedGroup) directoryRows = visibleContacts();
+        int index = directoryRows.indexOf(contact);
+        int offset = directoryOffset;
+        if (changedGroup && contact.id().equals(expandedGroup)) offset = index;
+        else if (index < offset) offset = index;
+        else if (index >= offset+ROWS) offset = index-ROWS+1;
+        offset = Math.clamp(offset, 0, lastDirectoryOffset());
+        if (changedGroup || offset != directoryOffset) {
+            directoryOffset = offset;
             previous = List.of();
             rebuild();
         } else updateSelection();
@@ -167,9 +217,10 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
     private void updateSelection() {
         var selected = map.selected();
         if (selected == null || mapAction == null) return;
-        contactButtons.forEach((contact,b) -> b.setFGColor(contact.equals(selected) ? 0x71e3e3 : 0xffffff));
+        contactButtons.forEach((contact,b) -> b.setFGColor(contact.derelict() ? StationOrbitMap.DERELICT_COLOR
+            : contact.equals(selected) ? 0x71e3e3 : 0xffffff));
         mapAction.setMessage(Component.literal(selected.action()));
-        mapAction.setTooltip(Tooltip.create(Component.literal(selected.name() + " · " + selected.action())));
+        mapAction.setTooltip(Tooltip.create(contactTooltip(selected)));
         mapAction.active = selected.enabled() && !selected.own();
         positionMapAction();
     }
@@ -179,7 +230,7 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
         mapAction.visible = box != null;
         if (box == null) return;
         mapAction.setWidth(w-4);
-        mapAction.setPosition(box.x()+2,box.y()+12);
+        mapAction.setPosition(box.x()+2,box.y()+(map.selected().derelict() ? 22 : 12));
     }
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (directory && button == 0 && (mapAction == null || !mapAction.isMouseOver(x,y))) {
@@ -262,7 +313,8 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
         } else if (directory) {
             g.drawString(font,activeTab == 2 ? "Rendezvous contacts" : "Stations in orbit",9,36,0xffbacbd6,false);
             if (directoryRows.size()>ROWS) g.drawCenteredString(font,
-                (mapPage+1) + "/" + ((directoryRows.size()+ROWS-1)/ROWS),88,115,0xffbacbd6);
+                (directoryOffset+1) + "–" + Math.min(directoryRows.size(), directoryOffset+ROWS) + " / " + directoryRows.size(),
+                88,115,0xffbacbd6);
         } else {
             for (int i=0;i<rows.size();i++) g.drawString(font,font.plainSubstrByWidth(rows.get(i),154),10,40+17*i,0xffe3ebee,false);
             if (rows.isEmpty()) g.drawString(font,"No team members listed.",10,43,0xffb9cad3,false);

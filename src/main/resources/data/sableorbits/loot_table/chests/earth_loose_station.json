@@ -1,0 +1,62 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "bonus_rolls": 0,
+      "entries": [
+        {
+          "type": "minecraft:loot_table",
+          "value": {
+            "type": "minecraft:chest",
+            "pools": [
+              {
+                "rolls": 5,
+                "entries": [
+                  {
+                    "type": "minecraft:loot_table",
+                    "value": "hbm:chests/nuke_fuel"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "minecraft:loot_table",
+          "value": {
+            "type": "minecraft:chest",
+            "pools": [
+              {
+                "rolls": 10,
+                "entries": [
+                  {
+                    "type": "minecraft:loot_table",
+                    "value": "hbm:chests/meteorite_treasure"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "minecraft:loot_table",
+          "value": {
+            "type": "minecraft:chest",
+            "pools": [
+              {
+                "rolls": 10,
+                "entries": [
+                  {
+                    "type": "minecraft:loot_table",
+                    "value": "hbm:chests/silo"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

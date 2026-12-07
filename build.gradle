@@ -18,6 +18,7 @@ neoForge {
 dependencies {
     compileOnly files('.deps/drivebywire.jar','.deps/sable.jar','.deps/ntmspace.jar','.deps/hbm.jar','.deps/golemcore.jar',
         '.deps/META-INF/jarjar/sable-companion-common-1.21.1-1.6.0.jar')
+    compileOnly files('.deps/guideme-21.1.22.jar', '.deps/oracle_index-neoforge-1.4.1.jar')
 }
 
 neoForge.runs {
@@ -25,6 +26,7 @@ neoForge.runs {
 }
 
 repositories { mavenCentral() }
+apply from: 'gradle/oracle-index.gradle'
 tasks.jar {
     exclude 'space/sableorbit/StationGameTests*.class', 'data/sableorbits/structure/empty.nbt'
 }

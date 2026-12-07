@@ -199,7 +199,7 @@ public final class DockedTravel {
         var from = SolarSystem.body(voyage(root).getString(FROM));
         if (station == null || from == null) return false;
         var p = root.logicalPose().position();
-        var copies = OrbitSpaces.transferDockedReturn(Flight.group(root), OrbitSpaces.homeName(level, root.getUniqueId()),
+        var copies = OrbitSpaces.separate(Flight.group(root), OrbitSpaces.homeName(level, root.getUniqueId()),
             new Vec3(512 - p.x, 128 - p.y, 512 - p.z));
         if (copies.isEmpty()) {
             retryReturnAt.put(root, now + RETURN_RETRY);

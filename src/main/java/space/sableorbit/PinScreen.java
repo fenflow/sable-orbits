@@ -97,10 +97,11 @@ final class PinScreen extends AbstractContainerScreen<PinMenu> {
         }
         String message = switch (menu.error()) {
             case 1 -> "Enter exactly four digits.";
-            case 2 -> unlock ? "Incorrect station PIN." : "PIN rejected or rendezvous unavailable.";
+            case 2 -> unlock ? "Incorrect station PIN." : "Incorrect rendezvous PIN.";
             case 3 -> "Station access has changed.";
             case 4 -> "Wait a second before trying again.";
             case 5 -> "Station name saved.";
+            case 6 -> "Rendezvous could not start. See chat.";
             default -> "";
         };
         g.drawCenteredString(font, message, imageWidth/2, imageHeight-(manage ? 19 : 44), menu.error() == 5 ? 0xff9cdbbc : 0xffffbd84);

@@ -17,10 +17,15 @@ import java.util.UUID;
 
 /** Projects a schematic set of station orbits around the native NTM planet view. */
 final class StationOrbitMap {
-    record Contact(UUID id, String name, String action, boolean enabled, boolean own, boolean leave, Orbit orbit) {
-        Contact(UUID id, String name, String action, boolean enabled, boolean own, boolean leave) {
-            this(id, name, action, enabled, own, leave, Orbit.of(id));
+    record Contact(UUID id, UUID parent, String name, String action, boolean enabled, boolean own, boolean leave,
+                   int remaining, Orbit orbit) {
+        Contact(UUID id, UUID parent, String name, String action, boolean enabled, boolean own, boolean leave, int remaining) {
+            this(id, parent, name, action, enabled, own, leave, remaining, Orbit.of(parent == null ? id : parent));
         }
+
+        UUID group() { return parent == null ? id : parent; }
+        boolean child() { return parent != null; }
+        boolean derelict() { return remaining >= 0; }
     }
     record Point(int x, int y) {}
     private record Projection(Point point, double depth) {}
@@ -49,6 +54,7 @@ final class StationOrbitMap {
     private static final double SIN_ELEVATION = Math.sin(.37);
     private static final double COS_ELEVATION = Math.cos(.37);
     private static final int ACCENT = 0xff71e3e3;
+    static final int DERELICT_COLOR = 0xffffad58;
     private static final Sky.Texture STATION_STAR = Sky.Texture.of("ntmspace", "textures/misc/space/station.png");
     private static final int STAR_RADIUS = 3;
     private static final int SELECTED_STAR_RADIUS = 5;
@@ -60,7 +66,8 @@ final class StationOrbitMap {
          1,  1, 0, 1, 1,
          1, -1, 0, 1, 0
     };
-    private float[] starVertices = new float[0];
+    private float[] regularStars = new float[0];
+    private float[] derelictStars = new float[0];
     private List<Contact> contacts = List.of();
     private final List<Marker> markers = new ArrayList<>();
     private Contact selected;
@@ -85,15 +92,18 @@ final class StationOrbitMap {
         var next = new ArrayList<Contact>();
         for (var entry : data.getList("stations", Tag.TAG_COMPOUND)) {
             var row = (CompoundTag)entry;
-            if (row.hasUUID("id")) next.add(new Contact(row.getUUID("id"), row.getString("name"), row.getString("action"),
-                row.getBoolean("enabled"), row.getBoolean("own"), row.getBoolean("leave")));
+            if (row.hasUUID("id")) next.add(new Contact(row.getUUID("id"), row.hasUUID("parent") ? row.getUUID("parent") : null,
+                row.getString("name"), row.getString("action"), row.getBoolean("enabled"), row.getBoolean("own"),
+                row.getBoolean("leave"), row.contains("remaining", Tag.TAG_INT) ? row.getInt("remaining") : -1));
         }
         var previous = selected;
         contacts = List.copyOf(next);
         markers.clear();
-        home = contacts.stream().filter(Contact::own).map(Contact::orbit).findFirst().orElse(null);
+        var own = contacts.stream().filter(Contact::own).findFirst().orElse(null);
+        home = own == null ? null : own.orbit;
         var focus = contacts.stream().filter(c -> previous != null && c.id.equals(previous.id)).findFirst()
-            .or(() -> contacts.stream().filter(Contact::own).findFirst()).orElse(contacts.isEmpty() ? null : contacts.getFirst());
+            .or(() -> contacts.stream().filter(c -> own != null && c.id.equals(own.group())).findFirst())
+            .orElseGet(() -> contacts.stream().filter(c -> !c.child()).findFirst().orElse(null));
         if (focus != null) select(focus);
         else selected = null;
     }
@@ -106,7 +116,7 @@ final class StationOrbitMap {
         if (selected == null) {
             viewAngle = longitude;
             turnOffset = 0;
-        } else if (!contact.id.equals(selected.id)) {
+        } else if (!contact.group().equals(selected.group())) {
             turnOffset = Math.IEEEremainder(viewAngle - longitude, TURN);
             turnStarted = Util.getMillis();
         }
@@ -121,6 +131,7 @@ final class StationOrbitMap {
         }
         markers.clear();
         for (var contact : contacts) {
+            if (contact.child()) continue;
             var point = marker(contact);
             if (point != null) markers.add(new Marker(contact, point));
         }
@@ -130,7 +141,8 @@ final class StationOrbitMap {
     private int bodyX() { return x + width/2; }
     private double bodyY() { return y + height/2.0 - radius()*SIN_ELEVATION; }
     private double bodyHalfSize() { return radius() * .61; }
-    private int starRadius(Contact contact) { return contact.equals(selected) ? SELECTED_STAR_RADIUS : STAR_RADIUS; }
+    private boolean focused(Contact contact) { return selected != null && contact.group().equals(selected.group()); }
+    private int starRadius(Contact contact) { return focused(contact) ? SELECTED_STAR_RADIUS : STAR_RADIUS; }
 
     private Projection project(Orbit orbit, double angle) {
         double radius = radius() * orbit.radius;
@@ -174,12 +186,17 @@ final class StationOrbitMap {
         var pos = marker(selected);
         if (pos == null) return null;
         int left = Math.clamp(pos.x - cardWidth/2, x+2, x+width-cardWidth-2);
-        return new Point(left, Math.clamp(pos.y - 37, y+2, y+height-33));
+        int cardHeight = selected.derelict() ? 39 : 29;
+        return new Point(left, Math.clamp(pos.y - cardHeight - 8, y+2, y+height-cardHeight-4));
     }
 
     int cardWidth(Font font) {
-        return Math.min(width-6, Math.max(64, Math.max(font.width(selected.name), font.width(selected.action))+12));
+        int content = Math.max(font.width(selected.name), font.width(selected.action));
+        if (selected.derelict()) content = Math.max(content, font.width(remainingLabel(selected)));
+        return Math.min(width-6, Math.max(64, content+12));
     }
+
+    static String remainingLabel(Contact contact) { return "Falls in " + DerelictStatus.formatTime(contact.remaining); }
 
     void draw(GuiGraphics g, Font font, double ticks, double mx, double my) {
         advance(ticks);
@@ -202,12 +219,13 @@ final class StationOrbitMap {
         g.drawManaged(() -> {
             for (var marker : markers) {
                 var contact = marker.contact;
-                if (!contact.equals(selected) && !contact.equals(hovered)) continue;
+                if (!focused(contact) && !contact.equals(hovered)) continue;
                 var p = marker.point;
                 int radius = starRadius(contact);
+                int tint = contact.derelict() ? DERELICT_COLOR : ACCENT;
                 for (int sx : new int[]{-1,1}) for (int sy : new int[]{-1,1}) {
-                    g.hLine(p.x+sx*radius,p.x+sx*(radius-2),p.y+sy*radius,ACCENT);
-                    g.vLine(p.x+sx*radius,p.y+sy*(radius-2),p.y+sy*radius,ACCENT);
+                    g.hLine(p.x+sx*radius,p.x+sx*(radius-2),p.y+sy*radius,tint);
+                    g.vLine(p.x+sx*radius,p.y+sy*(radius-2),p.y+sy*radius,tint);
                 }
             }
         });
@@ -215,10 +233,12 @@ final class StationOrbitMap {
             int w = cardWidth(font);
             var box = popup(w);
             if (box != null) {
-                g.fill(box.x, box.y, box.x+w, box.y+29, 0xf01c2b38);
-                g.hLine(box.x, box.x+w-1, box.y, ACCENT);
+                boolean derelict = selected.derelict();
+                g.fill(box.x, box.y, box.x+w, box.y+(derelict ? 39 : 29), 0xf01c2b38);
+                g.hLine(box.x, box.x+w-1, box.y, derelict ? DERELICT_COLOR : ACCENT);
                 String name = font.plainSubstrByWidth(selected.name,w-6);
-                g.drawString(font,name,box.x+(w-font.width(name))/2,box.y+3,0xffeff6fa,false);
+                g.drawCenteredString(font,name,box.x+w/2,box.y+3,derelict ? DERELICT_COLOR : 0xffeff6fa);
+                if (derelict) g.drawCenteredString(font,remainingLabel(selected),box.x+w/2,box.y+13,DERELICT_COLOR);
             }
         }
         g.disableScissor();
@@ -226,28 +246,40 @@ final class StationOrbitMap {
 
     private void drawStationStars(GuiGraphics g, float partialTick) {
         if (markers.isEmpty()) return;
-        if (starVertices.length != markers.size() * STAR_QUAD.length) {
-            starVertices = new float[markers.size() * STAR_QUAD.length];
-            for (int offset = 0; offset < starVertices.length; offset += STAR_QUAD.length)
-                System.arraycopy(STAR_QUAD, 0, starVertices, offset, STAR_QUAD.length);
-        }
-        for (int i = 0; i < markers.size(); i++) {
-            var marker = markers.get(i);
-            var p = marker.point;
-            int radius = starRadius(marker.contact);
-            int offset = i * STAR_QUAD.length;
-            for (int corner = 0; corner < STAR_QUAD.length; corner += 5) {
-                starVertices[offset + corner] = p.x + radius * STAR_QUAD[corner];
-                starVertices[offset + corner + 1] = p.y + radius * STAR_QUAD[corner + 1];
+        int derelictCount = 0;
+        for (var marker : markers) if (marker.contact.derelict()) derelictCount++;
+        int regularLength = (markers.size()-derelictCount)*STAR_QUAD.length;
+        int derelictLength = derelictCount*STAR_QUAD.length;
+        if (regularStars.length != regularLength) regularStars = new float[regularLength];
+        if (derelictStars.length != derelictLength) derelictStars = new float[derelictLength];
+        int regularOffset = 0, derelictOffset = 0;
+        for (var marker : markers) {
+            if (marker.contact.derelict()) {
+                placeStar(marker, derelictStars, derelictOffset);
+                derelictOffset += STAR_QUAD.length;
+            } else {
+                placeStar(marker, regularStars, regularOffset);
+                regularOffset += STAR_QUAD.length;
             }
         }
-        // Use the same texture, additive shader and tint as CelestialSkyObjects.station.
+        // Share the station skybox texture and batch each tint.
         var level = Minecraft.getInstance().level;
         var sky = MapSkyAccess.sableorbits$create(level, g.pose(), partialTick, level.getTimeOfDay(partialTick), level.getMoonPhase());
         try {
-            sky.texturedQuads(STATION_STAR, Sky.Blend.ADDITIVE, .8f, 1, 1, 1, starVertices);
+            if (regularStars.length > 0) sky.texturedQuads(STATION_STAR, Sky.Blend.ADDITIVE, .8f, 1, 1, 1, regularStars);
+            if (derelictStars.length > 0) sky.texturedQuads(STATION_STAR, Sky.Blend.ADDITIVE, 1, .55f, .22f, 1, derelictStars);
         } finally {
             ((MapSkyAccess)(Object)sky).sableorbits$end();
+        }
+    }
+
+    private void placeStar(Marker marker, float[] vertices, int offset) {
+        System.arraycopy(STAR_QUAD, 0, vertices, offset, STAR_QUAD.length);
+        var p = marker.point;
+        int radius = starRadius(marker.contact);
+        for (int corner = 0; corner < STAR_QUAD.length; corner += 5) {
+            vertices[offset + corner] = p.x + radius * STAR_QUAD[corner];
+            vertices[offset + corner + 1] = p.y + radius * STAR_QUAD[corner + 1];
         }
     }
 

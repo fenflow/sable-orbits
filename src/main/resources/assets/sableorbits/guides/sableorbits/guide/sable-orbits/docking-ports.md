@@ -1,0 +1,33 @@
+---
+navigation:
+  title: Ship Docking Ports
+  parent: sableorbits:sable-orbits/index.md
+  position: 100
+item_ids:
+  - sableorbits:docking_port_10
+  - sableorbits:docking_port_15
+  - sableorbits:docking_port_20
+---
+
+# Ship Docking Ports
+
+Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+
+Docking ports latch two physical Sable hulls, or one moving hull to a port mounted on terrain. This lets you build a station from separate modules and couple ships after [rendezvous](rendezvous.md).
+
+## Crafting
+
+<Recipe id="sableorbits:docking_port_10" fallbackText="" />
+
+<Recipe id="sableorbits:docking_port_15" fallbackText="" />
+
+<Recipe id="sableorbits:docking_port_20" fallbackText="" />
+
+## Operation
+
+1. Fit **matching sizes** on each side. Size 10 occupies one block. Sizes 15 and 20 each need a 2×2 footprint, with the mating point at the middle of the four sections.
+2. Aim the two port faces toward one another and power both with redstone. Any section of a wide port can receive the signal.
+3. Fly in slowly. Within four blocks the armed ports can pull toward one another. Once their alignment and relative motion settle, a fixed dock holds the two mounts together.
+4. Remove power from either side to release the latch.
+
+For cargo, put a [Docking Port I/O Extender](docking-io.md) behind each port. For native NTM Space Landing Capsules and Drop Pods, use a separate [Orbital Station Port](../space/station-berths.md) as their rocket berth.

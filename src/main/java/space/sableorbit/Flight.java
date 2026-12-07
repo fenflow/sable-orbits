@@ -131,7 +131,17 @@ final class Flight {
     }
 
     static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, ServerLevel target, Vec3 offset,
-                                        Collection<ServerPlayer> standingBeforeAssembly, boolean dockedReturn) {
+                                        Collection<ServerPlayer> standingBeforeAssembly, boolean separating) {
+        return transfer(parts, target, offset, standingBeforeAssembly, separating, unused -> {});
+    }
+
+    static List<ServerSubLevel> transferRendezvous(List<ServerSubLevel> parts, ServerLevel target, Vec3 offset) {
+        return transfer(parts, target, offset, List.of(), false, TripFuel::payForRendezvous);
+    }
+
+    private static List<ServerSubLevel> transfer(List<ServerSubLevel> parts, ServerLevel target, Vec3 offset,
+                                                 Collection<ServerPlayer> standingBeforeAssembly, boolean separating,
+                                                 Consumer<List<ServerSubLevel>> beforeCommit) {
         var origin = parts.getFirst().getLevel();
         var destination = SubLevelContainer.getContainer(target);
         var source = SubLevelContainer.getContainer(origin);
@@ -154,7 +164,7 @@ final class Flight {
             var deck = Sable.HELPER.getTrackingOrVehicleSubLevel(entity);
             // Adjacent decks can both satisfy the standing tolerance when a dock releases.
             // Keep the other station's tracked crew even if a departing deck is also nearby.
-            boolean otherDeck = dockedReturn && deck instanceof ServerSubLevel other && !members.contains(other)
+            boolean otherDeck = separating && deck instanceof ServerSubLevel other && !members.contains(other)
                 && Stations.root(other) != null;
             if (members.contains(Sable.HELPER.getContaining(entity))
                     || members.contains(deck)
@@ -265,6 +275,8 @@ final class Flight {
                 if (!rider.startRiding(mount, true) || rider.getVehicle() != mount)
                     throw new IllegalStateException("Station passenger remount rejected");
             }
+            // Rendezvous debits only the staged hull. Discarding it also discards any attempted withdrawal.
+            beforeCommit.accept(loaded);
         } catch (RuntimeException ex) {
             for (var entry : destinationRiders.entrySet()) {
                 if (entry.getKey().getVehicle() == entry.getValue())

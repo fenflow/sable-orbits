@@ -6,12 +6,31 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.StreamSupport;
 
 final class DockLatches {
     record Connection(ServerSubLevel peer, boolean latched) {}
+
+    static boolean latchedToAnotherStation(ServerSubLevel root, List<ServerSubLevel> parts) {
+        var checked = new HashSet<>(parts);
+        var pending = new ArrayDeque<>(parts);
+        while (!pending.isEmpty()) {
+            var plot = pending.removeFirst();
+            for (var actor : plot.getPlot().getBlockEntityActors()) {
+                var connection = connection(plot, actor);
+                if (connection == null || !connection.latched() || !checked.add(connection.peer())) continue;
+                var peer = Stations.info(connection.peer());
+                if (peer.hasUUID("root") && !root.getUniqueId().equals(peer.getUUID("root"))) return true;
+                pending.addLast(connection.peer());
+            }
+        }
+        return false;
+    }
 
     static Connection connection(ServerSubLevel plot, Object actor) {
         if (actor instanceof DockingPortTile port && !port.isRemoved()) {

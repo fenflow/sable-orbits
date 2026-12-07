@@ -4,6 +4,7 @@ import com.ntmspace.orbit.OrbitalStation;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.nbt.CompoundTag;
@@ -43,12 +44,24 @@ final class Rendezvous {
         if (!tag.contains(key)) tag.put(key, new CompoundTag());
         return tag.getCompound(key);
     }
+    enum RequestResult { JOINED, PIN_REJECTED, UNAVAILABLE }
+
     static boolean request(ServerPlayer player, ServerSubLevel guest, ServerSubLevel host) {
-        return request(player, guest, host, "");
+        var result = requestResult(player, guest, host, "");
+        if (result == RequestResult.PIN_REJECTED)
+            player.displayClientMessage(Component.literal("This station requires a rendezvous PIN."), false);
+        return result == RequestResult.JOINED;
     }
 
     static boolean request(ServerPlayer player, ServerSubLevel guest, ServerSubLevel host, String pin) {
-        if (!operates(player, guest) || !available(guest, host)) return false;
+        return requestResult(player, guest, host, pin) == RequestResult.JOINED;
+    }
+
+    static RequestResult requestResult(ServerPlayer player, ServerSubLevel guest, ServerSubLevel host, String pin) {
+        if (!operates(player, guest) || !available(guest, host)) {
+            player.displayClientMessage(Component.literal("Rendezvous unavailable. Check the stations' orbits and access."), false);
+            return RequestResult.UNAVAILABLE;
+        }
         var target = Stations.info(host);
         // A loaded legacy hull or a newly separated cabin can appear in the directory before its first maintenance tick.
         if (!target.contains(StationAccess.KEY)) {
@@ -56,8 +69,25 @@ final class Rendezvous {
             var parts = Flight.group(host, false, topology);
             if (parts.stream().anyMatch(part -> topology.equipment(part).computer())) StationAccess.adoptComputer(host, parts);
         }
-        if (!StationAccess.admits(target, player.getUUID()) && !StationAccess.verifyPin(host.getLevel().getServer(), target, pin)) return false;
-        return join(guest, host, StationAccess.publicRendezvous(target));
+        if (!StationAccess.admits(target, player.getUUID()) && !StationAccess.verifyPin(host.getLevel().getServer(), target, pin))
+            return RequestResult.PIN_REJECTED;
+
+        var guestTopology = new FlightTopology(guest.getLevel());
+        var guestParts = Flight.group(guest, false, guestTopology);
+        var propulsion = TripFuel.rendezvousPreview(guestParts, guestTopology);
+        if (!propulsion.ready()) {
+            var quote = propulsion.quote();
+            if (quote.note() != null) player.displayClientMessage(quote.note(), false);
+            for (var row : quote.rows()) {
+                if (row.missing() <= 0) continue;
+                player.displayClientMessage(Component.literal("Rendezvous needs " + row.missing() + " more " + row.unit() + " of ")
+                    .append(row.name()).append("."), false);
+            }
+            return RequestResult.UNAVAILABLE;
+        }
+        if (join(guestParts, host, StationAccess.publicRendezvous(target))) return RequestResult.JOINED;
+        player.displayClientMessage(Component.literal("Rendezvous could not place the visiting station."), false);
+        return RequestResult.UNAVAILABLE;
     }
     static AABB bounds(ServerSubLevel root) {
         return bounds(Flight.group(root));
@@ -71,10 +101,9 @@ final class Rendezvous {
         }
         return box;
     }
-    private static boolean join(ServerSubLevel guest, ServerSubLevel host, boolean publicVisit) {
+    private static boolean join(List<ServerSubLevel> guestParts, ServerSubLevel host, boolean publicVisit) {
         var hostTopology = new FlightTopology(host.getLevel());
         var hostParts = Flight.group(host, false, hostTopology);
-        var guestParts = Flight.group(guest);
         var a = bounds(hostParts);
         var b = bounds(guestParts);
         if (a == null || b == null) return false;
@@ -101,7 +130,7 @@ final class Rendezvous {
             var physicalOffset = offset.subtract(gap.normalize().scale(gap.length()-150));
             var movedBounds = b.move(physicalOffset);
             if (obstacles.stream().anyMatch(box -> box.intersects(movedBounds))) continue;
-            var copies = Flight.transfer(guestParts, host.getLevel(), physicalOffset);
+            var copies = Flight.transferRendezvous(guestParts, host.getLevel(), physicalOffset);
             if (copies.isEmpty()) return false;
             var hostVelocity = dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle.of(host).getLinearVelocity(new org.joml.Vector3d());
             for (var copy : copies) {
@@ -111,27 +140,42 @@ final class Rendezvous {
             var tag = Stations.info(copies.getFirst());
             tag.putUUID("host", host.getUniqueId());
             tag.putBoolean("publicVisit", publicVisit);
-            entries(Stations.info(host), "guests").putBoolean(guest.getUniqueId().toString(), true);
+            entries(Stations.info(host), "guests").putBoolean(copies.getFirst().getUniqueId().toString(), true);
             saveRoot(copies.getFirst());
             saveRoot(host);
             return true;
         }
         return false;
     }
+    private record Departure(ServerSubLevel guest, ServerSubLevel host) {}
+
+    private static Departure departure(ServerSubLevel actor, ServerSubLevel other, DistanceChecks checks) {
+        if (actor == other || !current(actor) || !current(other) || actor.getLevel() != other.getLevel()
+                || DockedTravel.active(actor) || DockedTravel.active(other)) return null;
+        var a = Stations.nativeStation(actor);
+        var b = Stations.nativeStation(other);
+        if (a == null || b == null || a.orbiting != b.orbiting || a.state != OrbitalStation.StationState.ORBIT
+                || b.state != a.state) return null;
+        boolean actorIsGuest = Stations.info(actor).hasUUID("host");
+        var guest = actorIsGuest ? actor : other;
+        var host = actorIsGuest ? other : actor;
+        var visit = Stations.info(guest);
+        var hostInfo = Stations.info(host);
+        if (!visit.hasUUID("host") || !host.getUniqueId().equals(visit.getUUID("host")) || hostInfo.hasUUID("host")
+                || !hostInfo.getCompound("guests").contains(guest.getUniqueId().toString())) return null;
+        if (checks.latchedToAnotherStation(guest) || actor != guest && checks.latchedToAnotherStation(actor)) return null;
+        return new Departure(guest, host);
+    }
+
+    static boolean canLeave(ServerSubLevel actor, ServerSubLevel other, DistanceChecks checks) {
+        return departure(actor, other, checks) != null;
+    }
+
     static boolean leave(ServerPlayer player, ServerSubLevel actor, ServerSubLevel other) {
-        if (!current(actor) || !current(other) || actor.getLevel() != other.getLevel()
-                || DockedTravel.active(actor) || DockedTravel.active(other)) return false;
-        boolean requester = Stations.info(actor).hasUUID("host");
-        if (!(requester ? operates(player,actor) : owner(player,actor))) return false;
-        var guest = requester ? actor : other;
-        var host = requester ? other : actor;
-        var tag = Stations.info(guest);
-        if (!tag.hasUUID("host") || !host.getUniqueId().equals(tag.getUUID("host"))) return false;
-        tag.putBoolean(requester ? "guestLeave" : "hostLeave", true);
-        saveRoot(guest);
-        if (tag.getBoolean("guestLeave") && (tag.getBoolean("publicVisit") || tag.getBoolean("hostLeave")))
-            return separate(guest, host);
-        return true;
+        var checks = new DistanceChecks(actor.getLevel());
+        var departure = departure(actor, other, checks);
+        if (departure == null || !(actor == departure.guest() ? operates(player, actor) : owner(player, actor))) return false;
+        return separate(departure.guest(), departure.host(), checks.parts(departure.guest()));
     }
     private static final Map<ServerSubLevel,net.minecraft.core.BlockPos> sampleBlocks=new WeakHashMap<>();
     private static net.minecraft.core.BlockPos sample(ServerSubLevel ship) {
@@ -161,6 +205,7 @@ final class Rendezvous {
         private FlightTopology topology;
         private final Map<ServerSubLevel, List<ServerSubLevel>> groups = new IdentityHashMap<>();
         private final Map<ServerSubLevel, HullDistance.Hull> hulls = new IdentityHashMap<>();
+        private final Map<ServerSubLevel, Boolean> latched = new IdentityHashMap<>();
 
         DistanceChecks(ServerLevel level) {
             this.level = level;
@@ -177,9 +222,14 @@ final class Rendezvous {
             return hulls.computeIfAbsent(root, part -> HullDistance.hull(parts(part)));
         }
 
+        boolean latchedToAnotherStation(ServerSubLevel root) {
+            return latched.computeIfAbsent(root, part -> DockLatches.latchedToAnotherStation(part, parts(part)));
+        }
+
         void invalidateGroups() {
             groups.clear();
             hulls.clear();
+            latched.clear();
         }
 
         void invalidateTopology() {
@@ -233,16 +283,13 @@ final class Rendezvous {
             }
         }
         contacts.remove(guest);
+        if (checks.latchedToAnotherStation(guest)) return;
         if (separate(guest, host, guestParts)) checks.invalidateTopology();
-    }
-
-    private static boolean separate(ServerSubLevel guest, ServerSubLevel host) {
-        return separate(guest, host, Flight.group(guest));
     }
 
     private static boolean separate(ServerSubLevel guest, ServerSubLevel host, List<ServerSubLevel> parts) {
         var p = guest.logicalPose().position();
-        var copies = OrbitSpaces.transfer(parts, OrbitSpaces.homeName(host.getLevel(), guest.getUniqueId()),
+        var copies = OrbitSpaces.separate(parts, OrbitSpaces.homeName(host.getLevel(), guest.getUniqueId()),
             new Vec3(512-p.x, 128-p.y, 512-p.z));
         if (copies.isEmpty()) return false;
         var tag = Stations.info(copies.getFirst());
@@ -250,6 +297,7 @@ final class Rendezvous {
         entries(Stations.info(host), "guests").remove(guest.getUniqueId().toString());
         saveRoot(copies.getFirst());
         saveRoot(host);
+        contacts.remove(guest);
         return true;
     }
 

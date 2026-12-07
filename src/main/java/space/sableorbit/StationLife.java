@@ -397,8 +397,7 @@ public final class StationLife {
                     guests.remove(id);
                     changed.add(s);
                 } else if (!visit.hasUUID("host")) {
-                    // Legacy host entries recorded membership but not the visitor's consent
-                    // mode or approvals. Require both owners when those details were lost.
+                    // Rebuild the guest's link from a legacy host-only membership record.
                     visit.putUUID("host", s.getUniqueId());
                     visit.remove("publicVisit");
                     visit.remove("guestLeave");

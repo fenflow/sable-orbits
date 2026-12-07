@@ -36,6 +36,10 @@ public final class Hooks {
         var location = StationAccess.locate(computer);
         var root = location.root();
         var tag = location.tag();
+        if (DerelictStatus.remaining(root) >= 0) {
+            DerelictMenu.open(player, computer, root);
+            return true;
+        }
         // A newly detached orbital plot can be between roots. Wait for its identity before allowing any controls.
         boolean awaitingRoot = root == null && Orbit.inOrbit(player.level()) && Sable.HELPER.getContaining(player.level(), pos) != null;
         if (root == null && !tag.contains(StationAccess.KEY)) return awaitingRoot;

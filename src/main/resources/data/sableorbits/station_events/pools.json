@@ -1,16 +1,14 @@
 {
   "kerbin": {
-    "orbital": ["sableorbits:station/loose_outpost"],
-    "falling": ["sableorbits:station/falling_outpost"]
-  },
-  "mun": {
-    "orbital": ["sableorbits:station/loose_outpost"]
-  },
-  "minmus": {
-    "orbital": ["sableorbits:station/loose_outpost"]
-  },
-  "duna": {
-    "orbital": ["sableorbits:station/loose_outpost"],
-    "falling": ["sableorbits:station/falling_outpost"]
+    "orbital": [
+      "sableorbits:stations/earth_loose_station_1",
+      "sableorbits:stations/earth_loose_station_2",
+      "sableorbits:stations/earth_loose_station_3"
+    ],
+    "falling": [
+      "sableorbits:stations/earth_fallen_station_1",
+      "sableorbits:stations/earth_fallen_station_2",
+      "sableorbits:stations/earth_fallen_station_3"
+    ]
   }
 }

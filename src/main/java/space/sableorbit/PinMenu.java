@@ -178,10 +178,12 @@ final class PinMenu extends AbstractContainerMenu {
                 }
             } else {
                 if (!controls(player, source) || !Rendezvous.available(source, destination)) { error.set(3); return; }
-                if (Rendezvous.request(player, source, destination, pin)) {
+                var result = Rendezvous.requestResult(player, source, destination, pin);
+                if (result == Rendezvous.RequestResult.JOINED) {
                     if (player.containerMenu == this) player.closeContainer();
                     return;
                 }
+                if (result == Rendezvous.RequestResult.UNAVAILABLE) { error.set(6); return; }
             }
             retryAfter.put(player, now + 20);
             error.set(2);

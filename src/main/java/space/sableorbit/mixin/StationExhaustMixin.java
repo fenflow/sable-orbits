@@ -5,7 +5,6 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.ntmspace.tileentity.station.TileEntityMachineHTR3;
-import com.ntmspace.tileentity.station.TileEntityMachineHTRF4;
 import com.ntmspace.tileentity.station.TileEntityMachineLPW2Space;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -15,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Group;
 import space.sableorbit.OrbitalParticles;
 
-@Mixin(value = {TileEntityMachineHTR3.class, TileEntityMachineHTRF4.class, TileEntityMachineLPW2Space.class}, remap = false)
+@Mixin(value = {TileEntityMachineHTR3.class, TileEntityMachineLPW2Space.class}, remap = false)
 abstract class StationExhaustMixin {
     @Group(name = "stationExhaust", min = 1, max = 1)
     @WrapOperation(method = "clientTick", at = @At(value = "INVOKE",

@@ -38,6 +38,7 @@ public final class MissileFuel {
     // A null buffer represents the solid engine's charge store.
     private static final FluidTankNTM[] SOLID_CHARGE = {null};
     record Row(FluidType fluid, long required, long available, long missing) {}
+    record Plan(List<Row> rows, Runnable debit) {}
 
     private static final class Budget {
         final Set<Edge> sources = new HashSet<>();
@@ -111,11 +112,15 @@ public final class MissileFuel {
                 }
             }
         }
-        for (var entry : plan.debits.entrySet()) {
+        plan.debit();
+        return true;
+    }
+
+    private void debit() {
+        for (var entry : debits.entrySet()) {
             long amount = entry.getValue().reverse.remaining;
             if (amount > 0) entry.getKey().take(amount);
         }
-        return true;
     }
 
     private final Map<Source, Edge> debits = new LinkedHashMap<>();
@@ -134,6 +139,10 @@ public final class MissileFuel {
     }
 
     static List<Row> preview(ServerLevel level, List<ServerSubLevel> parts, Map<EngineTile, Integer> costs) {
+        return plan(level, parts, costs).rows();
+    }
+
+    static Plan plan(ServerLevel level, List<ServerSubLevel> parts, Map<EngineTile, Integer> costs) {
         var plan = new MissileFuel(parts);
         var budgets = new LinkedHashMap<FluidType, Budget>();
         for (var engine : costs.keySet().stream().sorted(Comparator.comparing(EngineTile::getBlockPos)).toList()) {
@@ -145,7 +154,8 @@ public final class MissileFuel {
                 budget.missing += plan.reserve(level, engine, buffer, cost, budget);
             }
         }
-        return budgets.entrySet().stream().map(entry -> entry.getValue().row(entry.getKey())).toList();
+        var rows = budgets.entrySet().stream().map(entry -> entry.getValue().row(entry.getKey())).toList();
+        return new Plan(rows, plan::debit);
     }
 
     private static FluidTankNTM[] buffers(EngineTile engine) {

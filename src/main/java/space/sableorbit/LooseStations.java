@@ -46,21 +46,31 @@ final class LooseStations {
         if (observers.isEmpty()) return;
         var bodies = new LinkedHashSet<SolarSystem.Body>();
         for (var player : observers) {
-            var station = stationAt(player);
-            if (station != null && station.state == OrbitalStation.StationState.ORBIT) bodies.add(station.orbiting);
+            var body = orbitingBody(player);
+            if (body != null) bodies.add(body);
         }
         for (var body : bodies) {
             if (world.random.nextInt(30) != 0) continue;
-            var selected = StationStructures.pick(world, body.name, StationStructures.Kind.ORBITAL);
-            if (selected.isEmpty()) continue;
-            var hull = spawn(world, body, selected.get());
-            if (hull != null) {
-                var name = Stations.nativeStation(hull).name;
-                var message = Component.literal("Old space station detected around " + body.name + ": " + name
-                    + ". Its orbit is decaying.");
-                observers.forEach(player -> player.sendSystemMessage(message));
+            StationStructures.pick(world, body.name, StationStructures.Kind.ORBITAL)
+                .ifPresent(template -> discover(world, body, template));
+        }
+    }
+
+    static SolarSystem.Body orbitingBody(ServerPlayer player) {
+        var station = stationAt(player);
+        return station != null && station.state == OrbitalStation.StationState.ORBIT ? station.orbiting : null;
+    }
+
+    static ServerSubLevel discover(ServerLevel source, SolarSystem.Body body, ResourceLocation template) {
+        var hull = spawn(source, body, template);
+        if (hull != null) {
+            var message = Component.literal("Old space station detected around " + body.name + ": " + hull.getName()
+                + ". Its orbit is decaying.");
+            for (var player : source.getServer().getPlayerList().getPlayers()) {
+                if (Orbit.inOrbit(player.level())) player.sendSystemMessage(message);
             }
         }
+        return hull;
     }
 
     private static OrbitalStation stationAt(ServerPlayer player) {
@@ -74,30 +84,38 @@ final class LooseStations {
     }
 
     static ServerSubLevel spawn(ServerLevel source, SolarSystem.Body body, ResourceLocation structure) {
-        var server = source.getServer();
         var template = source.getStructureManager().get(structure);
-        if (template.isEmpty()) return null;
+        return template.isEmpty() ? null : spawn(source, body, template.get(), structure.toString(), false);
+    }
+
+    static ServerSubLevel spawnPreview(ServerLevel source, SolarSystem.Body body, StructureTemplate template, String nameForLog) {
+        return spawn(source, body, template, nameForLog, true);
+    }
+
+    private static ServerSubLevel spawn(ServerLevel source, SolarSystem.Body body, StructureTemplate template, String nameForLog,
+                                        boolean preview) {
+        var server = source.getServer();
         var data = StationData.get(server);
         var address = StationLife.freeAddress(data);
         if (address == null) return null;
         // Reuse vacant event orbits. A surviving rendezvous group can keep its dimension indefinitely.
         ServerLevel orbit;
         for (int slot = 0; ; slot++) {
-            String name = "station_derelict_" + body.name + "_" + slot;
+            String name = (preview ? StationWorkshop.ORBIT_PREFIX : "station_derelict_") + body.name + "_" + slot;
             orbit = OrbitSpaces.open(server, name);
             var plots = SubLevelContainer.getContainer(orbit);
             if (plots == null) return null;
             if (plots.getOccupancy().isEmpty() && plots.getAllTickets().isEmpty() && orbit.players().isEmpty()) break;
         }
-        var hull = placeHull(orbit, template.get());
+        var hull = placeHull(orbit, template);
         if (hull == null) {
-            Sable.LOGGER.warn("Could not place orbital station structure {}", structure);
+            Sable.LOGGER.warn("Could not place orbital station structure {}", nameForLog);
             OrbitSpaces.retire(orbit);
             return null;
         }
         var station = data.addStation(address[0], address[1], body);
         station.hasStation = true;
-        station.name = "Derelict " + address[0] + ", " + address[1];
+        station.name = (preview ? "Workshop derelict " : "Derelict ") + address[0] + ", " + address[1];
         hull.setName(station.name);
         var tag = new CompoundTag();
         tag.putUUID("root", hull.getUniqueId());

@@ -1,7 +1,10 @@
 package space.sableorbit;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.ntmspace.orbit.Orbit;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -31,8 +34,49 @@ final class StationCommand {
                 ctx.getSource().sendFailure(Component.literal("Station unavailable or no clear boarding position."));
                 return 0;
             })));
+        station.then(Commands.literal("event")
+            .then(Commands.literal("loose").executes(ctx -> triggerEvent(ctx.getSource(), StationStructures.Kind.ORBITAL)))
+            .then(Commands.literal("falling").executes(ctx -> triggerEvent(ctx.getSource(), StationStructures.Kind.FALLING))));
+        station.then(StationWorkshop.command());
         event.getDispatcher().register(Commands.literal("sableorbits").requires(s -> s.hasPermission(2)).then(station));
     }
+
+    private static int triggerEvent(CommandSourceStack source, StationStructures.Kind kind) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (kind == StationStructures.Kind.FALLING && (!player.isAlive() || player.isSpectator())) {
+            return fail(source, "Falling stations require a living player outside Spectator mode.");
+        }
+
+        var level = player.serverLevel();
+        boolean inOrbit = Orbit.inOrbit(level);
+        if (inOrbit && kind == StationStructures.Kind.FALLING) return fail(source, "Run this command on the planet's surface.");
+        var body = inOrbit ? LooseStations.orbitingBody(player) : Orbit.bodyOf(level);
+        if (body == null || (!inOrbit && !level.dimension().equals(Orbit.levelOf(body)))) {
+            return fail(source, "Station events require a planet's surface or a stable orbit.");
+        }
+
+        var selected = StationStructures.pick(level, body.name, kind);
+        if (selected.isEmpty()) return fail(source, "No templates for this station event around " + body.name + ".");
+        var template = selected.get();
+        if (kind == StationStructures.Kind.ORBITAL) {
+            var hull = LooseStations.discover(level.getServer().overworld(), body, template);
+            if (hull == null) return fail(source, "The loose station could not be placed in orbit.");
+            source.sendSuccess(() -> Component.literal("Spawned " + hull.getName() + " around " + body.name
+                + " from " + template + " (" + hull.getUniqueId() + ")."), false);
+        } else {
+            var falling = FallingStations.strike(player, template);
+            if (falling == null) return fail(source, "A meteor charm blocked the falling station.");
+            if (!falling.isAddedToLevel()) return fail(source, "The falling station could not enter the world.");
+            source.sendSuccess(() -> Component.literal("A falling station from " + template + " is approaching."), false);
+        }
+        return 1;
+    }
+
+    private static int fail(CommandSourceStack source, String message) {
+        source.sendFailure(Component.literal(message));
+        return 0;
+    }
+
     static boolean board(ServerPlayer player,ServerSubLevel root) {
         var level=root.getLevel();
         for (var node:HullDistance.sections(root)) {

@@ -59,7 +59,11 @@ public final class FallingStation extends EntityMeteor implements IEntityWithCom
 
     private StructurePlaceSettings settings() {
         // Recreate the RNG for the same palette both in flight and at impact, including after reload.
-        return new StructurePlaceSettings().setRandom(RandomSource.create(getUUID().getLeastSignificantBits()))
+        return settings(getUUID().getLeastSignificantBits());
+    }
+
+    private static StructurePlaceSettings settings(long seed) {
+        return new StructurePlaceSettings().setRandom(RandomSource.create(seed))
             .addProcessor(new BlockIgnoreProcessor(SKIP));
     }
 
@@ -78,14 +82,23 @@ public final class FallingStation extends EntityMeteor implements IEntityWithCom
 
     private void placeWreck(ServerLevel world) {
         if (template == null || appearance.isEmpty()) return;
+        placeWreck(world, template, blockPosition(), safe, getUUID().getLeastSignificantBits(), random);
+    }
+
+    static boolean placePreview(ServerLevel world, StructureTemplate template, BlockPos impact) {
+        return placeWreck(world, template, impact, true, world.random.nextLong(), world.random);
+    }
+
+    private static boolean placeWreck(ServerLevel world, StructureTemplate template, BlockPos impact,
+                                      boolean safe, long seed, RandomSource random) {
         var size = template.getSize();
-        var impact = blockPosition();
+        if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0) return false;
         var corner = impact.offset(-size.getX() / 2, 0, -size.getZ() / 2);
         var far = corner.offset(size.getX() - 1, 0, size.getZ() - 1);
         if (!world.hasChunksAt(corner, far) || !world.getWorldBorder().isWithinBounds(corner)
-            || !world.getWorldBorder().isWithinBounds(far)) return;
+            || !world.getWorldBorder().isWithinBounds(far)) return false;
         int floor = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, impact.getX(), impact.getZ());
-        if (floor <= world.getMinBuildHeight()) return;
+        if (floor <= world.getMinBuildHeight()) return false;
         if (safe) {
             for (int x = corner.getX(); x <= far.getX(); x++) {
                 for (int z = corner.getZ(); z <= far.getZ(); z++) {
@@ -94,15 +107,16 @@ public final class FallingStation extends EntityMeteor implements IEntityWithCom
             }
         }
         var origin = new BlockPos(corner.getX(), floor, corner.getZ());
-        if (world.isOutsideBuildHeight(origin.above(size.getY() - 1))) return;
+        if (world.isOutsideBuildHeight(origin.above(size.getY() - 1))) return false;
         var palettes = ((TemplatePaletteAccess)template).sableorbits$palettes();
-        for (var cell : settings().getRandomPalette(palettes, origin).blocks()) {
+        if (palettes.isEmpty()) return false;
+        for (var cell : settings(seed).getRandomPalette(palettes, origin).blocks()) {
             if (SKIP.contains(cell.state().getBlock())) continue;
             var pos = origin.offset(cell.pos());
             if (!Protection.mayAlter(world, pos, Protection.Source.NONE, Protection.Cause.EXPLOSION)
-                || (safe && !world.isEmptyBlock(pos)) || world.getBlockState(pos).getDestroySpeed(world, pos) < 0) return;
+                || (safe && !world.isEmptyBlock(pos)) || world.getBlockState(pos).getDestroySpeed(world, pos) < 0) return false;
         }
-        template.placeInWorld(world, origin, origin, settings(), random, Block.UPDATE_ALL);
+        return template.placeInWorld(world, origin, origin, settings(seed), random, Block.UPDATE_ALL);
     }
 
     @Override public void writeSpawnData(RegistryFriendlyByteBuf buffer) {

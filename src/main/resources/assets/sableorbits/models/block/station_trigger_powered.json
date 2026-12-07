@@ -1,0 +1,4 @@
+{
+  "parent": "sableorbits:block/station_trigger",
+  "textures": { "sensor": "minecraft:block/redstone_lamp_on" }
+}

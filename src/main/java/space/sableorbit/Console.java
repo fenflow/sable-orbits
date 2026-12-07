@@ -48,7 +48,7 @@ final class Console extends ConsoleInventory {
         refresh();
     }
     @Override public boolean stillValid(Player player) {
-        return player == pilot && !root.isRemoved() && PinMenu.inRange(player, computer)
+        return player == pilot && !root.isRemoved() && DerelictStatus.remaining(root) < 0 && PinMenu.inRange(player, computer)
             && StationAccess.canOperate(Stations.info(root), pilot.getUUID(), verifiedSalt) && StationAccess.locate(computer).root() == root;
     }
     private void button(int slot, Item icon, String label, Runnable action) {
@@ -87,17 +87,15 @@ final class Console extends ConsoleInventory {
 
     private record MapAction(String caption, boolean enabled, boolean leave) {}
 
-    private MapAction actionFor(ServerSubLevel other) {
+    private MapAction actionFor(ServerSubLevel other, Rendezvous.DistanceChecks checks) {
         if (other == root) return new MapAction("Your station", false, false);
         if (related(other)) {
-            if (DockedTravel.active(root) || DockedTravel.active(other)) return new MapAction("Undock to separate", false, true);
             boolean guest = Stations.info(root).hasUUID("host");
-            var visit = Stations.info(guest ? root : other);
-            if (visit.getBoolean(guest ? "guestLeave" : "hostLeave")) return new MapAction("Request sent", false, true);
             if (!guest && !Rendezvous.owner(pilot, root)) return new MapAction("Owner controls departure", false, true);
-            boolean pending = visit.getBoolean(guest ? "hostLeave" : "guestLeave");
-            return new MapAction(pending ? "Accept departure" : "End rendezvous", true, true);
+            return Rendezvous.canLeave(root, other, checks)
+                ? new MapAction("End rendezvous", true, true) : new MapAction("Undock to separate", false, true);
         }
+        if (Stations.info(other).hasUUID("host")) return new MapAction("In rendezvous", false, false);
         if (!Rendezvous.available(root, other)) return new MapAction("Unavailable", false, false);
         var tag = Stations.info(other);
         if (StationAccess.admits(tag, pilot.getUUID())) return new MapAction("Rendezvous", true, false);
@@ -109,35 +107,66 @@ final class Console extends ConsoleInventory {
         var directory = new CompoundTag();
         directory.putInt("tab", tab);
         directory.putString("body", station.orbiting.name);
+        var known = new TreeMap<UUID, ServerSubLevel>();
+        for (var contact : Rendezvous.stations(pilot.getServer())) known.put(contact.getUniqueId(), contact);
+        var ownGroup = directoryHost(root, known);
+        var checks = new Rendezvous.DistanceChecks(root.getLevel());
         var rows = new ListTag();
-        for (var other : Rendezvous.stations(pilot.getServer()).stream()
-                .sorted(Comparator.comparing(ServerSubLevel::getUniqueId)).toList()) {
+        boolean canStart = false;
+        for (var other : known.values()) {
             var target = Stations.nativeStation(other);
-            if (other != root && !related(other) && (target.orbiting != station.orbiting || target.state != OrbitalStation.StationState.ORBIT)) continue;
+            var host = directoryHost(other, known);
+            var orbit = Stations.nativeStation(host);
+            if (host != ownGroup && (orbit.orbiting != station.orbiting || orbit.state != OrbitalStation.StationState.ORBIT)) continue;
             var row = new CompoundTag();
-            var action = actionFor(other);
+            var action = actionFor(other, checks);
+            canStart |= action.enabled && !action.leave;
             row.putUUID("id", other.getUniqueId());
+            if (host != other) row.putUUID("parent", host.getUniqueId());
             row.putString("name", target.name);
             row.putBoolean("own", other == root);
             row.putString("action", action.caption);
             row.putBoolean("enabled", action.enabled);
             row.putBoolean("leave", action.leave);
+            int remaining = DerelictStatus.remaining(other);
+            if (remaining >= 0) row.putInt("remaining", remaining);
             rows.add(row);
         }
         directory.put("stations", rows);
+        if (canStart) directory.putString("rendezvousQuote", rendezvousQuote());
         var map = new ItemStack(Items.MAP);
         map.set(DataComponents.CUSTOM_DATA, CustomData.of(directory));
         getContainer().setItem(MAP, map);
+    }
+
+    private String rendezvousQuote() {
+        var quote = TripFuel.rendezvousPreview(root).quote();
+        var lines = new ArrayList<String>();
+        for (var row : quote.rows()) {
+            lines.add(String.format(Locale.ROOT, "%s · %,d / %,d %s required / available",
+                row.name().getString(), row.required(), row.available(), row.unit()));
+            if (row.missing() > Math.max(0, row.required() - row.available()))
+                lines.add(String.format(Locale.ROOT, "Short by %,d %s at the thrusters", row.missing(), row.unit()));
+        }
+        if (quote.note() != null) lines.add(quote.note().getString());
+        return String.join("\n", lines);
+    }
+
+    private static ServerSubLevel directoryHost(ServerSubLevel station, Map<UUID, ServerSubLevel> known) {
+        var tag = Stations.info(station);
+        if (!tag.hasUUID("host")) return station;
+        var host = known.get(tag.getUUID("host"));
+        return host != null && isVisiting(station, host) ? host : station;
     }
 
     void selectStation(ServerPlayer player, UUID id, boolean leave) {
         if (player.containerMenu != this || !stillValid(player) || (tab != 1 && tab != 2)) return;
         var other = Rendezvous.stations(player.getServer()).stream().filter(s -> s.getUniqueId().equals(id)).findFirst().orElse(null);
         if (other == null) return;
-        var action = actionFor(other);
+        var action = actionFor(other, new Rendezvous.DistanceChecks(root.getLevel()));
         if (!action.enabled || action.leave != leave) return;
         if (leave) result(Rendezvous.leave(player, root, other));
-        else if (StationAccess.admits(Stations.info(other), player.getUUID())) result(Rendezvous.request(player, root, other));
+        else if (StationAccess.admits(Stations.info(other), player.getUUID())) Rendezvous.request(player, root, other);
         else PinMenu.visit(player, computer, root, other, verifiedSalt);
         if (player.containerMenu == this && stillValid(player)) refresh();
     }
@@ -175,9 +204,14 @@ final class Console extends ConsoleInventory {
         if ((page+1)*5 < count) button(53, Items.ARROW, "Next page", () -> page++);
     }
     private boolean related(ServerSubLevel other) {
-        var tag = Stations.info(root);
-        String id = other.getUniqueId().toString();
-        return tag.getCompound("guests").contains(id) || (tag.hasUUID("host") && tag.getUUID("host").equals(other.getUniqueId()));
+        return isVisiting(root, other) || isVisiting(other, root);
+    }
+    private static boolean isVisiting(ServerSubLevel guest, ServerSubLevel host) {
+        if (guest == host || guest.getLevel() != host.getLevel()) return false;
+        var visit = Stations.info(guest);
+        var group = Stations.info(host);
+        return visit.hasUUID("host") && visit.getUUID("host").equals(host.getUniqueId()) && !group.hasUUID("host")
+            && group.getCompound("guests").getBoolean(guest.getUniqueId().toString());
     }
     boolean controls(Set<ServerSubLevel> parts) { return parts.contains(root) && stillValid(pilot); }
     private void result(boolean ok) {

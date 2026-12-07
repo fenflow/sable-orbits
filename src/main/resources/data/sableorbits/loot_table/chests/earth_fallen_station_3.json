@@ -1,0 +1,51 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": {
+        "type": "minecraft:uniform",
+        "min": 1,
+        "max": 9
+      },
+      "bonus_rolls": 0,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "hbm:pudding"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:bottle_rad"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:cheese_quesadilla"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:lemon"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:marshmallow"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:nugget"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:coffee"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:spongebob_macaroni"
+        },
+        {
+          "type": "minecraft:item",
+          "name": "hbm:radaway"
+        }
+      ]
+    }
+  ]
+}

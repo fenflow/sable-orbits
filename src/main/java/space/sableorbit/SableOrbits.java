@@ -16,6 +16,8 @@ public class SableOrbits {
         ConsoleMenus.MENUS.register(bus);
         BasicStationComputer.register(bus);
         FallingStations.register(bus);
+        StationBuilder.register(bus);
+        StationSalvage.register(bus);
         Engines.register(bus);
         Fuselages.register(bus);
         DockingPorts.register(bus);
@@ -29,6 +31,8 @@ public class SableOrbits {
         bus.addListener(PinMenu.Submit::register);
         bus.addListener(PinMenu.Rename::register);
         bus.addListener(ConsoleTarget::register);
+        bus.addListener(DerelictStatus::register);
+        bus.addListener(RendezvousSky::register);
         NeoForge.EVENT_BUS.addListener(StationStructures::register);
         NeoForge.EVENT_BUS.addListener(LooseStations::loggedOut);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent e) ->
@@ -39,6 +43,8 @@ public class SableOrbits {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) -> {
             LooseStations.tick(e.getServer());
             StationLife.tick(e.getServer());
+            DerelictStatus.tick(e.getServer());
+            RendezvousSky.tick(e.getServer());
             OrbitSpaces.drainRetirements(e.getServer());
         });
         NeoForge.EVENT_BUS.addListener(StationCommand::register);
@@ -47,7 +53,10 @@ public class SableOrbits {
         NeoForge.EVENT_BUS.addListener(DockingPorts::place);
         NeoForge.EVENT_BUS.addListener(Fuselages::place);
         NeoForge.EVENT_BUS.addListener(Fuselages::tooltip);
-        NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> OrbitSpaces.restore(e.getServer()));
+        NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> {
+            OrbitSpaces.restore(e.getServer());
+            StationWorkshop.restoreRange(e.getServer());
+        });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent e) -> {
             if (e.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
                 Stations.forgetSky(player);
