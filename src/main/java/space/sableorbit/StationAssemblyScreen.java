@@ -33,6 +33,7 @@ final class StationAssemblyScreen extends Screen {
     StationAssemblyScreen(StationBuilder.Open packet) {
         super(Component.literal("Station Builder · Assembly"));
         this.packet = packet;
+        if (packet.data().getBoolean("StartedNew")) lastId = "";
         var rows = packet.data().getList("Parts", Tag.TAG_COMPOUND);
         for (int i = 0; i < rows.size(); i++) parts.add(rows.getCompound(i));
         if (packet.data().hasUUID("Focus")) focus = packet.data().getUUID("Focus");
@@ -46,8 +47,8 @@ final class StationAssemblyScreen extends Screen {
         deltas.clear();
         panelWidth = Math.min(420, width - 12);
         left = (width - panelWidth) / 2;
-        scroll = Math.clamp(scroll, 0, Math.max(0, 234 - height));
-        top = Math.max(2, (height - 230) / 2) - scroll;
+        scroll = Math.clamp(scroll, 0, Math.max(0, panelHeight() + 4 - height));
+        top = Math.max(2, (height - panelHeight()) / 2) - scroll;
         int x = left + 10;
         int span = panelWidth - 20;
         int half = (span - 4) / 2;
@@ -83,6 +84,8 @@ final class StationAssemblyScreen extends Screen {
             button("Remove from selection", x, top + 100, half, () -> packet("remove", focus)).active = selected != null;
             button("Place for editing", x + half + 4, top + 100, half, () -> named("assembly edit"));
         }
+        button("Start new Assembly", x, top + (editing ? 226 : 202), span,
+            () -> minecraft.setScreen(new StartAssemblyPrompt(this)));
         int quarter = (span - 12) / 4;
         button("Set main", x, top + 125, quarter, () -> packet("main", focus)).active = selected != null && !selected.getBoolean("Main");
         button("Validate", x + quarter + 4, top + 125, quarter, () -> command("assembly validate"));
@@ -220,7 +223,7 @@ final class StationAssemblyScreen extends Screen {
     @Override public boolean isPauseScreen() { return false; }
 
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        if (height >= 234 || vertical == 0) return super.mouseScrolled(x, y, horizontal, vertical);
+        if (height >= panelHeight() + 4 || vertical == 0) return super.mouseScrolled(x, y, horizontal, vertical);
         scroll -= (int)Math.round(vertical * 28);
         init();
         return true;
@@ -229,7 +232,7 @@ final class StationAssemblyScreen extends Screen {
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {}
 
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        int panelHeight = editing ? 230 : 211;
+        int panelHeight = panelHeight();
         graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xF022303D);
         graphics.renderOutline(left, top, panelWidth, panelHeight, 0xFF5B7891);
         graphics.drawString(font, title, left + 10, top + 7, 0xFFFFFFFF);
@@ -239,5 +242,59 @@ final class StationAssemblyScreen extends Screen {
                 left + 12 + i * step, top + 92, 0xFFD2DFEA);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
+    }
+
+    private int panelHeight() { return editing ? 254 : 230; }
+
+    private static final class StartAssemblyPrompt extends Screen {
+        private final StationAssemblyScreen parent;
+        private EditBox id;
+
+        StartAssemblyPrompt(StationAssemblyScreen parent) {
+            super(Component.literal("Save draft of the current assembly?"));
+            this.parent = parent;
+        }
+
+        @Override protected void init() {
+            int w = Math.min(width - 24, 300);
+            int x = (width - w) / 2;
+            int y = height / 2 - 16;
+            id = new EditBox(font, x, y, w, 20, Component.literal("Assembly ID"));
+            id.setMaxLength(128);
+            id.setValue(lastId);
+            id.setHint(Component.literal("Assembly ID"));
+            addRenderableWidget(id);
+            int column = (w - 8) / 3;
+            var yes = addRenderableWidget(Button.builder(Component.literal("Yes"), ignored -> confirm(true))
+                .bounds(x, y + 28, column, 20).build());
+            yes.active = validDraftId(id.getValue());
+            id.setResponder(value -> yes.active = validDraftId(value));
+            addRenderableWidget(Button.builder(Component.literal("No"), ignored -> confirm(false))
+                .bounds(x + column + 4, y + 28, column, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Cancel"), ignored -> onClose())
+                .bounds(x + 2 * (column + 4), y + 28, column, 20).build());
+            setInitialFocus(id);
+        }
+
+        private static boolean validDraftId(String input) {
+            var name = ResourceLocation.tryParse(input);
+            return name != null && !name.getPath().isEmpty();
+        }
+
+        private void confirm(boolean save) {
+            if (save && !validDraftId(id.getValue())) return;
+            var request = new CompoundTag();
+            request.putBoolean("SaveDraft", save);
+            if (save) request.putString("DraftId", id.getValue());
+            parent.send("start_new", null, request);
+        }
+
+        @Override public void onClose() { minecraft.setScreen(parent); }
+        @Override public boolean isPauseScreen() { return false; }
+
+        @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            super.render(graphics, mouseX, mouseY, partialTick);
+            graphics.drawCenteredString(font, title, width / 2, height / 2 - 37, 0xFFFFFFFF);
+        }
     }
 }

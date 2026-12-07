@@ -30,6 +30,7 @@ public final class OrbitSpaces extends SavedData {
     private static final int UNLOADS_PER_SERVER_TICK = 64;
     private final Set<String> names = new HashSet<>();
     private final Set<String> parked = new HashSet<>();
+    private final Set<String> discardedEditors = new HashSet<>();
     private final SequencedMap<ServerLevel, Integer> retirements = new LinkedHashMap<>();
     private int unloadBudgetTick = -1;
     private int unloadsRemaining;
@@ -49,6 +50,8 @@ public final class OrbitSpaces extends SavedData {
         var data = new OrbitSpaces();
         for (var key:tag.getAllKeys()) if (key.startsWith("station_")) data.names.add(key);
         for (var name : tag.getCompound("parked").getAllKeys()) if (data.names.contains(name)) data.parked.add(name);
+        for (var name : tag.getCompound("discardedEditors").getAllKeys())
+            if (data.names.contains(name) && StationAssemblyEditor.isGeneratedDraft(name)) data.discardedEditors.add(name);
         data.pinKey = tag.getByteArray("pinKey");
         data.addresses.merge(tag.getCompound("addresses"));
         data.derelictOrbits.merge(tag.getCompound("derelictOrbits"));
@@ -67,6 +70,9 @@ public final class OrbitSpaces extends SavedData {
         var savedParked = new CompoundTag();
         parked.forEach(name -> savedParked.putBoolean(name, true));
         tag.put("parked", savedParked);
+        var savedDiscards = new CompoundTag();
+        discardedEditors.forEach(name -> savedDiscards.putBoolean(name, true));
+        tag.put("discardedEditors", savedDiscards);
         return tag;
     }
     public static boolean isolated(Level level) {
@@ -84,18 +90,31 @@ public final class OrbitSpaces extends SavedData {
         var store = data(server);
         Hooks.watchNativeMigrations(server.getLevel(Orbit.ORBIT));
         for (String name : List.copyOf(store.names)) {
-            if (!store.parked.contains(name)) retire(open(server, name));
+            if (store.discardedEditors.contains(name)) scheduleRetirement(open(server, name, false));
+            else if (!store.parked.contains(name)) retire(open(server, name));
         }
     }
 
     static void retire(ServerLevel level) {
         if (!isolated(level) || !level.dimension().location().getPath().startsWith("station_")) return;
+        scheduleRetirement(level);
+    }
+
+    static void retireEditor(ServerLevel level) {
+        if (!StationAssemblyEditor.isEditor(level)) return;
+        var store = data(level.getServer());
+        var name = level.dimension().location().getPath();
+        if (StationAssemblyEditor.isGeneratedDraft(name) && store.discardedEditors.add(name)) store.setDirty();
+        scheduleRetirement(level);
+    }
+
+    private static void scheduleRetirement(ServerLevel level) {
         var server = level.getServer();
         data(server).retirements.putFirst(level, server.getTickCount() + RETIREMENT_DELAY);
     }
 
     public static int parkingUnloadAllowance(ServerLevel level) {
-        if (!isolated(level) || level.noSave() || !level.players().isEmpty()
+        if (!voidSpace(level) || level.noSave() || !level.players().isEmpty()
                 || level.getChunkSource().getLoadedChunksCount() != 0) return 0;
         var server = level.getServer();
         var store = data(server);
@@ -129,7 +148,11 @@ public final class OrbitSpaces extends SavedData {
             if (empty(level) && !ForcedChunkManager.hasForcedChunks(level) && !level.getChunkSource().chunkMap.hasWork() && unload(level)) {
                 store.retirements.remove(level);
                 var name = level.dimension().location().getPath();
-                if (store.names.contains(name) && store.parked.add(name)) store.setDirty();
+                if (store.discardedEditors.remove(name)) {
+                    store.names.remove(name);
+                    store.parked.remove(name);
+                    store.setDirty();
+                } else if (store.names.contains(name) && store.parked.add(name)) store.setDirty();
             }
             // Avoid a burst of disk flushes when an older save contains several empty orbits.
             break;
@@ -137,12 +160,13 @@ public final class OrbitSpaces extends SavedData {
     }
 
     public static ServerLevel reopen(MinecraftServer server, ResourceKey<Level> dimension) {
-        if (!dimension.location().getNamespace().equals("sableorbits") || !server.isSameThread()
-                || !server.isRunning() || server.overworld() == null) return null;
         var name = dimension.location().getPath();
+        if (!key(name).equals(dimension) || !server.isSameThread() || !server.isRunning() || server.overworld() == null)
+            return null;
         if (!data(server).parked.contains(name)) return null;
         var level = open(server, name);
         retire(level);
+        if (StationAssemblyEditor.isEditor(level)) scheduleRetirement(level);
         return level;
     }
 
@@ -255,6 +279,8 @@ public final class OrbitSpaces extends SavedData {
 
     private void remember(String name) {
         boolean added = names.add(name);
-        if (parked.remove(name) || added) setDirty();
+        boolean wasParked = parked.remove(name);
+        boolean wasDiscarded = discardedEditors.remove(name);
+        if (added || wasParked || wasDiscarded) setDirty();
     }
 }

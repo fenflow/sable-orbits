@@ -2,13 +2,18 @@ package space.sableorbit;
 
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import dev.ryanhcode.sable.Sable;
+import dev.simulated_team.simulated.content.blocks.rope.RopeHolderBlock;
 import dev.simulated_team.simulated.content.blocks.rope.RopeStrandHolderBehavior;
 import dev.simulated_team.simulated.content.blocks.rope.RopeStrandHolderBlockEntity;
 import dev.simulated_team.simulated.content.blocks.rope.rope_winch.RopeWinchBlockEntity;
 import dev.simulated_team.simulated.content.blocks.rope.strand.server.RopeAttachmentPoint;
+import dev.simulated_team.simulated.content.blocks.rope.strand.server.RopeAttachment;
 import dev.simulated_team.simulated.content.blocks.rope.strand.server.ServerLevelRopeManager;
 import dev.simulated_team.simulated.content.blocks.rope.strand.server.ServerRopeStrand;
+import dev.simulated_team.simulated.service.SimConfigService;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -43,8 +48,34 @@ final class SimulatedTetherAnchor extends SmartBlockEntity implements RopeStrand
 
     static boolean isWinch(BlockEntity tile) { return tile instanceof RopeWinchBlockEntity; }
 
+    static boolean isRopeHolder(BlockState state) { return state.getBlock() instanceof RopeHolderBlock<?>; }
+
     static double winchSpeed(BlockEntity tile) {
         return tile instanceof RopeWinchBlockEntity winch ? winch.getMovementSpeed() : 0;
+    }
+
+    static double maxRopeRange() {
+        return SimConfigService.INSTANCE.server().blocks.maxRopeRange.get();
+    }
+
+    static double maxRopeStretch() {
+        return SimConfigService.INSTANCE.server().blocks.maxRopeStretchAllowed.get() / 100.0;
+    }
+
+    // Same owner handoff as Simulated's MIT-licensed RopeHolderBlock assembly callback.
+    static void moveOrdinaryRope(ServerLevel level, BlockPos previous, BlockPos next) {
+        if (!(level.getBlockEntity(previous) instanceof SimulatedTetherAnchor source)
+                || !(level.getBlockEntity(next) instanceof SimulatedTetherAnchor destination)) return;
+        boolean owner = source.rope.ownsRope();
+        var strand = owner ? source.rope.getOwnedStrand() : source.rope.getAttachedStrand();
+        if (strand == null) return;
+        source.rope.detachRope();
+        if (owner) destination.rope.takeOwnedStrand(strand);
+        var point = owner ? RopeAttachmentPoint.START : RopeAttachmentPoint.END;
+        var plot = Sable.HELPER.getContaining(level, next);
+        strand.getTrackingPlayers().clear();
+        strand.addAttachment(level, point, new RopeAttachment(point, plot == null ? null : plot.getUniqueId(), next));
+        destination.setChanged();
     }
 
     static boolean cutOrdinaryRope(BlockEntity tile, ServerPlayer player) {

@@ -35,6 +35,7 @@ public final class StationAssemblyEditor {
     static final String NAMESPACE = "sableorbits_workshop";
     private static final String SELECTION = "sableorbits_assembly_selection";
     private static final String RETURN = "sableorbits_assembly_return";
+    private static final String ACTIVE = "sableorbits_assembly_active";
     private static final Vec3 ORIGIN = new Vec3(512.5, 128.5, 512.5);
 
     private StationAssemblyEditor() {}
@@ -42,6 +43,10 @@ public final class StationAssemblyEditor {
     public static boolean isEditor(Level level) {
         var id = level.dimension().location();
         return id.getNamespace().equals(NAMESPACE) && id.getPath().startsWith(PREFIX);
+    }
+
+    static boolean isGeneratedDraft(String name) {
+        return name.startsWith(PREFIX) && name.indexOf("_draft_", PREFIX.length()) == PREFIX.length() + 32;
     }
 
     private static String ownerPrefix(ServerPlayer player) {
@@ -57,31 +62,40 @@ public final class StationAssemblyEditor {
     }
 
     private static CompoundTag selection(ServerPlayer player) {
+        return selection(player, player.serverLevel());
+    }
+
+    private static CompoundTag selection(ServerPlayer player, ServerLevel level) {
         var persistent = player.getPersistentData();
         if (!persistent.contains(SELECTION)) persistent.put(SELECTION, new CompoundTag());
         var selections = persistent.getCompound(SELECTION);
-        var dimension = player.level().dimension().location().toString();
+        var dimension = level.dimension().location().toString();
         if (!selections.contains(dimension)) selections.put(dimension, new CompoundTag());
         return selections.getCompound(dimension);
     }
 
     static List<ServerSubLevel> parts(ServerPlayer player) {
-        var level = player.serverLevel();
-        if (isEditor(level) && !editing(player)) return List.of();
-        var selected = selection(player).getCompound("Parts");
-        boolean editor = ownsEditor(player);
+        return parts(player, player.serverLevel());
+    }
+
+    private static List<ServerSubLevel> parts(ServerPlayer player, ServerLevel level) {
+        boolean editor = isEditor(level);
+        if (editor && (!StationBuilder.canBuild(player) || !level.dimension().location().getPath().startsWith(ownerPrefix(player))))
+            return List.of();
+        var selected = selection(player, level).getCompound("Parts");
         return Stations.loaded(level).stream().filter(part -> !part.isRemoved()
             && (editor || selected.contains(part.getUniqueId().toString())) && StationLife.intact(part))
             .sorted(java.util.Comparator.comparing(ServerSubLevel::getUniqueId)).toList();
     }
 
     private static ServerSubLevel main(ServerPlayer player, List<ServerSubLevel> parts) {
-        var tag = selection(player);
+        if (parts.isEmpty()) return null;
+        var tag = selection(player, parts.getFirst().getLevel());
         if (tag.hasUUID("Main")) {
             UUID id = tag.getUUID("Main");
             for (var part : parts) if (id.equals(part.getUniqueId())) return part;
         }
-        return parts.isEmpty() ? null : parts.getFirst();
+        return parts.getFirst();
     }
 
     static void pick(ServerPlayer player, BlockPos pos) {
@@ -105,14 +119,18 @@ public final class StationAssemblyEditor {
     }
 
     static Optional<StationAssembly> capture(ServerPlayer player) {
+        return capture(player, player.serverLevel());
+    }
+
+    private static Optional<StationAssembly> capture(ServerPlayer player, ServerLevel level) {
         if (!StationBuilder.canBuild(player)) return Optional.empty();
-        var parts = parts(player);
+        var parts = parts(player, level);
         if (parts.isEmpty()) {
             tell(player, "Add a Sable hull with the Station Builder Wand first.");
             return Optional.empty();
         }
         var errors = new ArrayList<String>();
-        var assembly = StationAssembly.capture(player.serverLevel(), parts, main(player, parts), errors);
+        var assembly = StationAssembly.capture(level, parts, main(player, parts), errors);
         errors.stream().distinct().limit(12).forEach(error -> tell(player, error));
         return errors.isEmpty() ? Optional.ofNullable(assembly) : Optional.empty();
     }
@@ -123,11 +141,9 @@ public final class StationAssemblyEditor {
             tell(player, "This is your edit orbit.");
             return 1;
         }
-        String suffix = id == null ? "new" : UUID.nameUUIDFromBytes(id.toString().getBytes(StandardCharsets.UTF_8))
-            .toString().replace("-", "");
-        String name = ownerPrefix(player) + suffix;
-        var server = player.getServer();
-        var existing = server.forgeGetWorldMap().get(OrbitSpaces.key(name));
+        String name = id == null ? activeName(player) : ownerPrefix(player)
+            + UUID.nameUUIDFromBytes(id.toString().getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
+        var existing = player.getServer().getLevel(OrbitSpaces.key(name));
         var existingPlots = existing == null ? null : SubLevelContainer.getContainer(existing);
         boolean occupied = existingPlots != null && (existingPlots.getLoadedCount() != 0 || !existingPlots.getAllTickets().isEmpty());
         StationAssembly asset = null;
@@ -143,7 +159,46 @@ public final class StationAssemblyEditor {
                 if (asset == null) return 0;
             }
         }
-        var level = OrbitSpaces.open(server, name);
+        return enter(player, name, asset, !occupied);
+    }
+
+    private static String activeName(ServerPlayer player) {
+        var active = player.getPersistentData().getString(ACTIVE);
+        return active.startsWith(ownerPrefix(player)) ? active : ownerPrefix(player) + "new";
+    }
+
+    static int startNew(ServerPlayer player, boolean save, ResourceLocation id) {
+        if (!StationBuilder.canBuild(player)) return 0;
+        if (StationWorkshop.isPreviewOrbit(player.serverLevel()) || StationWorkshop.hasPlaytest(player))
+            return tell(player, "Leave the playtest before starting a new assembly.");
+        if (isEditor(player.level()) && !ownsEditor(player)) return 0;
+        var oldOrbit = ownsEditor(player) ? player.serverLevel() : player.getServer().getLevel(OrbitSpaces.key(activeName(player)));
+        List<ServerSubLevel> oldPlots = List.of();
+        if (oldOrbit != null) {
+            var container = SubLevelContainer.getContainer(oldOrbit);
+            if (container == null || container.getAllTickets().keySet().stream().anyMatch(uuid -> container.getSubLevel(uuid) == null))
+                return tell(player, "Wait for the current assembly to finish loading.");
+            if (oldOrbit.players().stream().anyMatch(other -> other != player))
+                return tell(player, "Ask the other players to leave your edit orbit first.");
+            oldPlots = Stations.loaded(oldOrbit);
+        }
+        if (save) {
+            if (id == null) return tell(player, "Enter a valid assembly ID.");
+            var draft = capture(player, oldOrbit == null ? player.serverLevel() : oldOrbit);
+            if (draft.isEmpty() || StationWorkshop.saveAssembly(player, id, draft.get()) != 1) return 0;
+        }
+        String name = ownerPrefix(player) + "draft_" + UUID.randomUUID().toString().replace("-", "");
+        if (enter(player, name, null, true) != 1) return 0;
+        if (oldOrbit != null) {
+            oldPlots.forEach(StationAssemblyPlacement::discard);
+            player.getPersistentData().getCompound(SELECTION).remove(oldOrbit.dimension().location().toString());
+            OrbitSpaces.retireEditor(oldOrbit);
+        }
+        return 1;
+    }
+
+    private static int enter(ServerPlayer player, String name, StationAssembly asset, boolean startEmpty) {
+        var level = OrbitSpaces.open(player.getServer(), name);
         var plots = SubLevelContainer.getContainer(level);
         if (plots == null) return tell(player, "The workshop Sable container is unavailable.");
         var previous = player.getPersistentData().getCompound(RETURN);
@@ -156,11 +211,18 @@ public final class StationAssemblyEditor {
         if (body == null) body = SolarSystem.body("kerbin");
         StationAssemblyPlacement.Placed copy = asset == null ? null : StationAssemblyPlacement.place(level, asset, ORIGIN, true);
         if (asset != null && copy == null) return tell(player, "Could not place the assembly in the edit orbit.");
-        var arrival = nextPosition(level);
+        ServerSubLevel starter = startEmpty && copy == null ? createStarter(level, 1) : null;
+        if (startEmpty && copy == null && starter == null) {
+            OrbitSpaces.retireEditor(level);
+            return tell(player, "Could not create the starter hull.");
+        }
+        var arrival = starter == null ? nextPosition(level) : ORIGIN;
         level.getChunkAt(BlockPos.containing(arrival));
         player.teleportTo(level, arrival.x, arrival.y, arrival.z, 90, 0);
         if (player.serverLevel() != level || player.position().distanceToSqr(arrival) > 1) {
             if (copy != null) StationAssemblyPlacement.remove(copy);
+            if (starter != null) StationAssemblyPlacement.discard(starter);
+            if (startEmpty) OrbitSpaces.retireEditor(level);
             return tell(player, "Could not enter the edit orbit.");
         }
         if (!isEditor(from)) {
@@ -176,11 +238,12 @@ public final class StationAssemblyEditor {
             player.getPersistentData().put(RETURN, previous);
         }
         fly(player, true);
+        player.getPersistentData().putString(ACTIVE, name);
         if (copy != null) {
             for (var part : copy.parts()) track(part);
             selection(player).putUUID("Main", copy.root().getUniqueId());
         }
-        if (!occupied && copy == null) addStarter(player);
+        if (starter != null) selectStarter(player, starter, true);
         StationBuilder.refreshOverlay(player);
         tell(player, "Edit orbit ready. Use the wand in the air to reopen Assembly.");
         return 1;
@@ -233,8 +296,14 @@ public final class StationAssemblyEditor {
             tell(player, "An assembly supports up to " + StationAssembly.MAX_PARTS + " parts.");
             return;
         }
+        var part = createStarter(level, parts.size() + 1);
+        if (part == null) tell(player, "Could not create the starter hull.");
+        else selectStarter(player, part, parts.isEmpty());
+    }
+
+    private static ServerSubLevel createStarter(ServerLevel level, int number) {
         var plots = SubLevelContainer.getContainer(level);
-        if (plots == null) return;
+        if (plots == null) return null;
         var position = nextPosition(level).add(0, -3, 0);
         level.getChunkAt(BlockPos.containing(position));
         var pose = new Pose3d();
@@ -244,9 +313,9 @@ public final class StationAssemblyEditor {
         try {
             var center = part.getPlot().getCenterBlock();
             part.getPlot().newEmptyChunk(new ChunkPos(center));
-            if (!level.setBlockAndUpdate(center, Blocks.IRON_BLOCK.defaultBlockState())) return;
+            if (!level.setBlockAndUpdate(center, Blocks.IRON_BLOCK.defaultBlockState())) return null;
             var mass = part.getMassTracker().getCenterOfMass();
-            if (mass == null) return;
+            if (mass == null) return null;
             var actual = part.logicalPose();
             actual.rotationPoint().set(mass);
             actual.position().set(pose.position());
@@ -254,15 +323,19 @@ public final class StationAssemblyEditor {
             part.getPlot().updateBoundingBox();
             part.forceUpdateGlobalBounds();
             part.updateLastPose();
-            part.setName("Hull " + (parts.size() + 1));
-            track(part);
-            var tag = selection(player);
-            if (parts.isEmpty()) tag.putUUID("Main", part.getUniqueId());
-            tag.putUUID("Focus", part.getUniqueId());
+            part.setName("Hull " + number);
             ready = true;
+            return part;
         } finally {
             if (!ready) plots.removeSubLevel(part, SubLevelRemovalReason.REMOVED);
         }
+    }
+
+    private static void selectStarter(ServerPlayer player, ServerSubLevel part, boolean first) {
+        track(part);
+        var tag = selection(player);
+        if (first) tag.putUUID("Main", part.getUniqueId());
+        tag.putUUID("Focus", part.getUniqueId());
     }
 
     static int add(ServerPlayer player, StationAssembly assembly) {

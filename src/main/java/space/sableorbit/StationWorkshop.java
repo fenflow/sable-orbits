@@ -410,8 +410,13 @@ public final class StationWorkshop {
     private static int saveAssembly(ServerPlayer player, ResourceLocation id) {
         var assembly = StationAssemblyEditor.capture(player);
         if (assembly.isEmpty()) return 0;
+        return saveAssembly(player, id, assembly.get());
+    }
+
+    static int saveAssembly(ServerPlayer player, ResourceLocation id, StationAssembly assembly) {
+        if (!StationBuilder.canBuild(player)) return 0;
         try {
-            StationWorkshopDatapack.saveAssembly(player.getServer(), id, assembly.get().save());
+            StationWorkshopDatapack.saveAssembly(player.getServer(), id, assembly.save());
             return message(player, "Saved assembly " + id + " in the workshop datapack.");
         } catch (IllegalArgumentException invalid) {
             return fail(player, invalid.getMessage());
@@ -419,6 +424,10 @@ public final class StationWorkshop {
             LogUtils.getLogger().warn("Could not save workshop assembly {}", id, error);
             return fail(player, "Could not save " + id + ". Check the server log.");
         }
+    }
+
+    static boolean hasPlaytest(ServerPlayer player) {
+        return player.getPersistentData().getCompound(RETURN).contains("Dimension", Tag.TAG_STRING);
     }
 
     static int export(ServerPlayer player, ResourceLocation id, String body, StationStructures.Kind kind, boolean preview) {

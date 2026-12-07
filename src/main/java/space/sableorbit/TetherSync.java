@@ -79,7 +79,7 @@ final class TetherSync {
                     var second = Anchor.read(input);
                     var origin = new Vec3(input.readDouble(), input.readDouble(), input.readDouble());
                     List<Vec3> points = input.readCollection(
-                        RegistryFriendlyByteBuf.limitValue(java.util.ArrayList::new, (int)SteelTethers.MAX_LENGTH + 1),
+                        RegistryFriendlyByteBuf.limitValue(java.util.ArrayList::new, (int)SteelTethers.MAX_LENGTH + 2),
                         body -> origin.add(body.readFloat(), body.readFloat(), body.readFloat()));
                     if (points.size() < 2) throw new DecoderException("Steel tether has no end point");
                     return new Strand(id, points, first, second);

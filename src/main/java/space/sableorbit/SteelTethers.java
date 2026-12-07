@@ -2,8 +2,6 @@ package space.sableorbit;
 
 import dev.golem.core.world.Protection;
 import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.api.physics.object.rope.RopeHandle.AttachmentPoint;
-import dev.ryanhcode.sable.api.physics.object.rope.RopePhysicsObject;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -15,7 +13,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,11 +24,13 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -44,8 +45,8 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
-import org.joml.Vector3d;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -57,7 +58,8 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 public final class SteelTethers {
-    static final double MAX_LENGTH = 64;
+    static final double MAX_LENGTH = 1024;
+    private static final double STANDALONE_RANGE = 40;
     private static final int MAX_LINKS = 4096;
     private static final String SAVED = "sableorbits_steel_tethers";
     private static final String FIRST = "SteelTetherStart";
@@ -88,6 +90,31 @@ public final class SteelTethers {
 
     static boolean simulatedLoaded() { return ModList.get().isLoaded("simulated"); }
 
+    public static boolean isSteelTether(ItemStack stack) { return stack.is(TETHER.get()); }
+
+    public static double placementRange() {
+        return simulatedLoaded() ? SimulatedTetherAnchor.maxRopeRange() : STANDALONE_RANGE;
+    }
+
+    public static @Nullable BlockPos pendingStart(Level level, ItemStack stack) {
+        var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getCompound(FIRST);
+        if (!level.dimension().location().toString().equals(data.getString("Dimension"))) return null;
+        var start = Endpoint.read(data);
+        if (level instanceof ServerLevel server && (!start.ready(server) || !start.equals(Endpoint.at(server, start.pos)))) return null;
+        return start.pos;
+    }
+
+    private static void rememberStart(Level level, ItemStack stack, @Nullable BlockPos pos) {
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, data -> {
+            if (pos == null) data.remove(FIRST);
+            else {
+                var saved = Endpoint.at(level, pos).write();
+                saved.putString("Dimension", level.dimension().location().toString());
+                data.put(FIRST, saved);
+            }
+        });
+    }
+
     static BlockEntity newAnchor(BlockPos pos, BlockState state) {
         return simulatedLoaded() ? SimulatedTetherAnchor.create(pos, state) : new SteelTetherAnchor.Tile(pos, state);
     }
@@ -110,6 +137,12 @@ public final class SteelTethers {
     static boolean active(ServerLevel level, BlockPos pos) {
         var tether = storage(level).byBlock.get(pos);
         return tether != null && tether.rope != null && tether.rope.isActive();
+    }
+
+    static List<Vec3> points(ServerLevel level, BlockPos pos) {
+        var tether = storage(level).byBlock.get(pos);
+        return tether == null || tether.rope == null ? List.of() : tether.rope.getPoints().stream()
+            .map(point -> new Vec3(point.x, point.y, point.z)).toList();
     }
 
     private static BlockEntity tile(ServerLevel level, BlockPos pos) {
@@ -145,12 +178,39 @@ public final class SteelTethers {
         return tether.start.pos.equals(endpoint.getBlockPos()) ? tether.end.pos : tether.start.pos;
     }
 
+    static void moveAnchor(ServerLevel level, BlockPos previous, BlockPos next) {
+        var stored = storage(level);
+        var tether = stored.byBlock.get(previous);
+        if (tether == null || stored.byBlock.containsKey(next)) return;
+        var rebased = Endpoint.at(level, next);
+        var first = tether.start.pos.equals(previous) ? rebased : tether.start;
+        var last = tether.end.pos.equals(previous) ? rebased : tether.end;
+        stored.remove(level, tether);
+        // Restore after the block move completes, when both new plot poses and chunks are ready.
+        stored.add(new Tether(tether.id, first, last, tether.length, tether.recoverable));
+    }
+
+    public static void moveSimulatedAnchor(ServerLevel source, ServerLevel destination, BlockState state,
+                                           BlockPos previous, BlockPos next) {
+        if (source == destination && !previous.equals(next) && simulatedLoaded()
+                && SimulatedTetherAnchor.isRopeHolder(state)) moveAnchor(source, previous, next);
+    }
+
     static boolean restore(ServerLevel level, BlockPos start, BlockPos end, double length) {
         return place(level, start, end, length, false) != null;
     }
 
+    static boolean connect(ServerLevel level, BlockPos start, BlockPos end, boolean recoverable, double range) {
+        var first = tile(level, start);
+        var second = tile(level, end);
+        if (!usable(first) || !usable(second)) return false;
+        double distance = world(first, Endpoint.at(level, start).plot(level))
+            .distanceTo(world(second, Endpoint.at(level, end).plot(level)));
+        return distance < range && place(level, start, end, distance, recoverable) != null;
+    }
+
     private static Tether place(ServerLevel level, BlockPos start, BlockPos end, double length, boolean recoverable) {
-        if (start.equals(end) || !Double.isFinite(length) || length < .25 || length > MAX_LENGTH) return null;
+        if (start.equals(end) || !validLength(length)) return null;
         var stored = storage(level);
         if (stored.tethers.size() >= MAX_LINKS || stored.byBlock.containsKey(start) || stored.byBlock.containsKey(end)) return null;
         var firstTile = tile(level, start);
@@ -170,12 +230,16 @@ public final class SteelTethers {
         Vec3 a = world(firstTile, first.plot(level));
         Vec3 b = world(secondTile, second.plot(level));
         double distance = a.distanceTo(b);
-        if (!Double.isFinite(distance) || distance > length + .25) return null;
+        if (!Double.isFinite(distance)) return null;
         var tether = new Tether(UUID.randomUUID(), first, second, length, recoverable);
         if (!tether.start(level, firstTile, secondTile)) return null;
         stored.add(tether);
         stored.setDirty();
         return tether;
+    }
+
+    private static boolean validLength(double length) {
+        return Double.isFinite(length) && length > 1e-6 && length <= MAX_LENGTH;
     }
 
     static void cut(ServerLevel level, BlockPos endpoint, boolean drop) {
@@ -327,8 +391,18 @@ public final class SteelTethers {
             }
             if (tether.rope != null && !tether.rope.isActive()) tether.stop(level);
             if (tether.rope == null) tether.start(level, first, second);
-            if (canWinch && tether.winch(first, SimulatedTetherAnchor.winchSpeed(first))) stored.setDirty();
-            if (collect && tether.rope != null) {
+            if (tether.rope == null || !tether.rope.isActive()) continue;
+            // Sable stores solver positions separately from the Java collection exposed by getPoints().
+            tether.rope.samplePose(physics);
+            double winchMovement = canWinch ? SimulatedTetherAnchor.winchSpeed(first) : 0;
+            if (winchMovement != 0) {
+                double length = tether.rope.wind(winchMovement, placementRange(), SimulatedTetherAnchor.maxRopeStretch());
+                if (validLength(length) && length != tether.length) {
+                    tether.length = length;
+                    stored.setDirty();
+                }
+            }
+            if (collect) {
                 var points = tether.rope.getPoints().stream().map(point -> new Vec3(point.x, point.y, point.z)).toList();
                 updates.add(new TetherSync.Strand(tether.id, points,
                     new TetherSync.Anchor(tether.start.hull, point(first)), new TetherSync.Anchor(tether.end.hull, point(second))));
@@ -362,48 +436,37 @@ public final class SteelTethers {
             var stack = context.getItemInHand();
             var pos = context.getClickedPos();
             if (player == null) return InteractionResult.PASS;
-            var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-            if (player.isShiftKeyDown() && data.contains(FIRST, Tag.TAG_COMPOUND)) {
-                if (!level.isClientSide) CustomData.update(DataComponents.CUSTOM_DATA, stack, value -> value.remove(FIRST));
-                return InteractionResult.sidedSuccess(level.isClientSide);
+            if (player.isShiftKeyDown()) {
+                rememberStart(level, stack, null);
+                return InteractionResult.SUCCESS;
             }
-            if (point(level.getBlockEntity(pos)) == null) return InteractionResult.PASS;
-            if (!(level instanceof ServerLevel server)) return InteractionResult.SUCCESS;
-            if (!player.mayUseItemAt(pos, context.getClickedFace(), stack) || !mayChangeAnchor(server, player, pos)
-                    || !usable(tile(server, pos)) || occupied(server, pos)) {
-                player.displayClientMessage(Component.translatable("message.sableorbits.tether.unavailable"), true);
-                return InteractionResult.CONSUME;
+            if (!usable(level.getBlockEntity(pos))) return InteractionResult.PASS;
+            if (level instanceof ServerLevel server && (!player.mayUseItemAt(pos, context.getClickedFace(), stack)
+                    || !mayChangeAnchor(server, player, pos) || occupied(server, pos))) {
+                return InteractionResult.FAIL;
             }
-            Endpoint end = Endpoint.at(server, pos);
-            String dimension = server.dimension().location().toString();
-            var pending = data.getCompound(FIRST);
-            if (!dimension.equals(pending.getString("Dimension"))) {
-                var saved = end.write();
-                saved.putString("Dimension", dimension);
-                CustomData.update(DataComponents.CUSTOM_DATA, stack, value -> value.put(FIRST, saved));
-                player.displayClientMessage(Component.translatable("message.sableorbits.tether.first"), true);
-                return InteractionResult.CONSUME;
+            var start = pendingStart(level, stack);
+            if (start == null) {
+                rememberStart(level, stack, pos);
+                return InteractionResult.SUCCESS;
             }
-            Endpoint start = Endpoint.read(pending);
-            CustomData.update(DataComponents.CUSTOM_DATA, stack, value -> value.remove(FIRST));
-            if (!start.equals(Endpoint.at(server, start.pos)) || !mayChangeAnchor(server, player, start.pos)
-                    || !start.ready(server) || !usable(tile(server, start.pos)) || start.equals(end)) {
-                player.displayClientMessage(Component.translatable("message.sableorbits.tether.unavailable"), true);
-                return InteractionResult.CONSUME;
+            rememberStart(level, stack, null);
+            if (level instanceof ServerLevel server && mayChangeAnchor(server, player, start)
+                    && connect(server, start, pos, !player.hasInfiniteMaterials(), placementRange())) {
+                playAttachSound(server, start);
+                playAttachSound(server, pos);
+                stack.consume(1, player);
             }
-            double distance = world(tile(server, start.pos), start.plot(server)).distanceTo(world(tile(server, pos), end.plot(server)));
-            double length = Math.clamp(distance + .12, .25, MAX_LENGTH);
-            if (distance > MAX_LENGTH || place(server, start.pos, end.pos, length, !player.hasInfiniteMaterials()) == null) {
-                player.displayClientMessage(Component.translatable("message.sableorbits.tether.failed", (int) MAX_LENGTH), true);
-                return InteractionResult.CONSUME;
-            }
-            stack.consume(1, player);
-            return InteractionResult.CONSUME;
+            return InteractionResult.SUCCESS;
         }
     }
 
+    private static void playAttachSound(ServerLevel level, BlockPos pos) {
+        level.playSound(null, pos, SoundEvents.WOOL_PLACE, SoundSource.BLOCKS, .5f, 1);
+    }
+
     private record Endpoint(BlockPos pos, UUID hull) {
-        static Endpoint at(ServerLevel level, BlockPos pos) {
+        static Endpoint at(Level level, BlockPos pos) {
             var plot = Sable.HELPER.getContaining(level, pos);
             return new Endpoint(pos.immutable(), plot == null ? null : plot.getUniqueId());
         }
@@ -438,7 +501,7 @@ public final class SteelTethers {
         private final Endpoint end;
         private double length;
         private final boolean recoverable;
-        private RopePhysicsObject rope;
+        private SteelRopeStrand rope;
 
         private Tether(UUID id, Endpoint start, Endpoint end, double length, boolean recoverable) {
             this.id = id;
@@ -453,34 +516,12 @@ public final class SteelTethers {
             if (system == null) return false;
             var hullA = start.plot(level);
             var hullB = end.plot(level);
-            Vec3 a = world(first, hullA);
-            Vec3 b = world(second, hullB);
-            double distance = a.distanceTo(b);
+            var firstAnchor = new SteelRopeStrand.End(hullA, point(first), first.getBlockPos().getCenter());
+            var secondAnchor = new SteelRopeStrand.End(hullB, point(second), second.getBlockPos().getCenter());
+            double distance = firstAnchor.world().distanceTo(secondAnchor.world());
             if (!Double.isFinite(distance)) return false;
-            int segments = (int)Math.ceil(length);
-            double extension = length - segments + 1;
-            var axis = b.subtract(a);
-            Vec3 down = new Vec3(0, -1, 0);
-            Vec3 direction = axis.normalize();
-            if (Math.abs(direction.dot(down)) > .95) down = new Vec3(1, 0, 0);
-            down = down.subtract(direction.scale(direction.dot(down))).normalize();
-            double slack = Math.sqrt(Math.max(0, length * length - distance * distance)) * .5;
-            Vec3 middle = a.add(b).scale(.5).add(down.scale(slack));
-            var points = new ArrayList<Vector3d>(segments + 1);
-            points.add(vector(a));
-            for (int index = 1; index < segments; index++) {
-                double t = (extension + index - 1) / length;
-                points.add(vector(t < .5 ? a.lerp(middle, t * 2) : middle.lerp(b, t * 2 - 1)));
-            }
-            points.add(vector(b));
-            var created = new RopePhysicsObject(points, .065) {
-                @Override public void onRemoved() { if (isActive()) super.onRemoved(); }
-            };
-            system.addObject(created);
-            created.setAttachment(AttachmentPoint.START, vector(point(first)), hullA);
-            created.setAttachment(AttachmentPoint.END, vector(point(second)), hullB);
-            created.setFirstSegmentLength(extension);
-            rope = created;
+            rope = new SteelRopeStrand(firstAnchor, secondAnchor, length);
+            system.addObject(rope);
             return true;
         }
 
@@ -489,29 +530,6 @@ public final class SteelTethers {
             var system = SubLevelPhysicsSystem.get(level);
             if (system != null) system.removeObject(rope);
             rope = null;
-        }
-
-        boolean winch(BlockEntity first, double delta) {
-            if (rope == null || delta == 0) return false;
-            var points = rope.getPoints();
-            if (delta < 0) {
-                double extended = 0;
-                for (int i = 1; i < points.size(); i++) extended += points.get(i).distance(points.get(i - 1));
-                if (extended > length * 1.2) return false;
-            }
-            double resized = Math.clamp(length + delta, 1, MAX_LENGTH);
-            if (Math.abs(resized - length) < 1e-7) return false;
-            int newSegments = (int)Math.ceil(resized);
-            if (newSegments < points.size() - 1) {
-                rope.removeFirstPoint();
-            } else if (newSegments > points.size() - 1) {
-                var hull = start.plot((ServerLevel)first.getLevel());
-                rope.addPoint(vector(world(first, hull)));
-            }
-            rope.setFirstSegmentLength(resized - newSegments + 1);
-            rope.wakeUp();
-            length = resized;
-            return true;
         }
 
         CompoundTag write() {
@@ -524,8 +542,6 @@ public final class SteelTethers {
             return tag;
         }
     }
-
-    private static Vector3d vector(Vec3 point) { return new Vector3d(point.x, point.y, point.z); }
 
     private static final class Storage extends SavedData {
         private final Map<UUID, Tether> tethers = new LinkedHashMap<>();
@@ -559,7 +575,7 @@ public final class SteelTethers {
                 var tag = (CompoundTag) entry;
                 if (!tag.hasUUID("id")) continue;
                 double length = tag.getDouble("length");
-                if (!Double.isFinite(length) || length < .25 || length > MAX_LENGTH) continue;
+                if (!validLength(length)) continue;
                 var start = Endpoint.read(tag.getCompound("start"));
                 var end = Endpoint.read(tag.getCompound("end"));
                 UUID id = tag.getUUID("id");

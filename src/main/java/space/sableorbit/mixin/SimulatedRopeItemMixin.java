@@ -42,4 +42,5 @@ abstract class SimulatedRopeItemMixin {
             callback.setReturnValue(false);
         }
     }
+
 }

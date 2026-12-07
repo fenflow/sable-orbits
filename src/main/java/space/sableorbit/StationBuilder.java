@@ -305,6 +305,14 @@ final class StationBuilder {
                 player.displayClientMessage(Component.literal(Mode.PICK_ASSEMBLY.label), true);
                 return;
             }
+            if (packet.data().getString("AssemblyOp").equals("start_new")) {
+                var data = packet.data();
+                boolean started = data.contains("SaveDraft", Tag.TAG_BYTE)
+                    && StationAssemblyEditor.startNew(player, data.getBoolean("SaveDraft"),
+                        ResourceLocation.tryParse(data.getString("DraftId"))) == 1;
+                openAssembly(player, session(player), started);
+                return;
+            }
             StationAssemblyEditor.apply(player, packet.data());
             if (packet.data().getString("AssemblyOp").equals("inspect")
                     || packet.data().getString("AssemblyOp").equals("preview_pose")) overlay(player, session);
@@ -392,11 +400,16 @@ final class StationBuilder {
     }
 
     private static void openAssembly(ServerPlayer player, Session session) {
+        openAssembly(player, session, false);
+    }
+
+    private static void openAssembly(ServerPlayer player, Session session, boolean startedNew) {
         session.editor = UUID.randomUUID();
         session.editing = null;
         session.editingLoot = false;
         session.editingAssembly = true;
         var data = StationAssemblyEditor.screen(player);
+        data.putBoolean("StartedNew", startedNew);
         var assemblies = new ListTag();
         try (var ids = StationWorkshop.listAssemblies(player.serverLevel())) {
             ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)

@@ -53,3 +53,5 @@ Walk and fly as in ordinary Creative. Physics starts frozen. Choose a part and e
 Use a **Steel Tether** on two **Steel Tether Anchors** to connect them. Shears cut the line at either endpoint. With Simulated installed, either type of rope can use a Steel Tether Anchor, and steel tethers can use Simulated rope connectors and winches.
 
 **Save draft** writes one assembly NBT with its parts and connections. **Test moving** enters a live copy. **Leave test** returns you to the edit orbit, and **Leave edit orbit** returns to your original world location. Choose a body and **Export orbital pack** to add the saved assembly to that body's event pool. Install the exported pack and run `/reload` to make it available to orbital events.
+
+To clear the workspace for another project, choose **Start new Assembly**. **Yes** saves the current project under the entered ID before opening a fresh edit orbit. **No** discards the working copy and keeps earlier saved drafts. **Cancel** returns to the current project. Use **Browse** and **Open saved assembly** to return to a saved project.

@@ -1,6 +1,7 @@
 package space.sableorbit;
 
 import com.mojang.serialization.MapCodec;
+import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -25,7 +26,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-final class SteelTetherAnchor extends BaseEntityBlock {
+final class SteelTetherAnchor extends BaseEntityBlock implements BlockSubLevelAssemblyListener {
     private static final MapCodec<SteelTetherAnchor> CODEC = simpleCodec(SteelTetherAnchor::new);
     private static final DirectionProperty FACING = BlockStateProperties.FACING;
     private static final VoxelShape[] SHAPES = {
@@ -45,7 +46,8 @@ final class SteelTetherAnchor extends BaseEntityBlock {
     }
 
     static Vec3 point(BlockPos pos, BlockState state) {
-        return pos.getCenter().add(Vec3.atLowerCornerOf(state.getValue(FACING).getNormal()).scale(.12));
+        // The eye's crossbar spans pixels 6 to 8 along the facing axis.
+        return pos.getCenter().add(Vec3.atLowerCornerOf(state.getValue(FACING).getNormal()).scale(-1d / 16));
     }
 
     @Override protected MapCodec<SteelTetherAnchor> codec() { return CODEC; }
@@ -82,6 +84,12 @@ final class SteelTetherAnchor extends BaseEntityBlock {
             if (SteelTethers.simulatedLoaded()) SimulatedTetherAnchor.destroy(level.getBlockEntity(pos));
         }
         super.onRemove(state, level, pos, next, moving);
+    }
+
+    @Override public void afterMove(ServerLevel source, ServerLevel destination, BlockState state, BlockPos start, BlockPos end) {
+        if (source != destination || start.equals(end)) return;
+        SteelTethers.moveAnchor(source, start, end);
+        if (SteelTethers.simulatedLoaded()) SimulatedTetherAnchor.moveOrdinaryRope(source, start, end);
     }
 
     static final class Tile extends BlockEntity {

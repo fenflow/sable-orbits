@@ -1,16 +1,18 @@
 package space.sableorbit;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.simulated_team.simulated.content.blocks.rope.strand.client.ClientLevelRopeManager;
 import dev.simulated_team.simulated.content.blocks.rope.strand.client.ClientRopePoint;
 import dev.simulated_team.simulated.content.blocks.rope.strand.client.ClientRopeStrand;
+import dev.simulated_team.simulated.content.blocks.rope.strand.client.RopeStrandRenderer;
 import dev.simulated_team.simulated.content.blocks.rope.strand.client.ZiplineClientManager;
+import dev.simulated_team.simulated.content.items.rope.RopeItem.RopeItem;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
@@ -26,6 +28,12 @@ final class SimulatedTetherClient {
     private static ClientLevel level;
 
     static boolean hovered(UUID id) { return id.equals(ZiplineClientManager.hoveringRope); }
+
+    static boolean canAttach(Level level, BlockPos first, BlockPos second) {
+        return RopeItem.isValidRopeAttachment(level, second)
+            && !(SimulatedTetherAnchor.isWinch(level.getBlockEntity(first))
+                && SimulatedTetherAnchor.isWinch(level.getBlockEntity(second)));
+    }
 
     static void update(ClientLevel clientLevel, List<TetherSync.Strand> strands) {
         if (level != clientLevel) {
@@ -75,31 +83,18 @@ final class SimulatedTetherClient {
     static BlockEntityRenderer<BlockEntity> ordinaryRopes() {
         return new BlockEntityRenderer<>() {
             @Override public boolean shouldRenderOffScreen(BlockEntity tile) { return true; }
-            @Override public int getViewDistance() { return 128; }
+
+            @Override public boolean shouldRender(BlockEntity tile, Vec3 camera) {
+                // As with the native connector, the owning block may be far
+                // from the other end of a strand that is in view.
+                return tile instanceof SimulatedTetherAnchor anchor && anchor.getBehavior().ownsRope()
+                    && anchor.getBehavior().getClientStrand() != null;
+            }
 
             @Override public void render(BlockEntity tile, float partialTick, PoseStack poses, MultiBufferSource buffers,
                                          int light, int overlay) {
-                if (!(tile instanceof SimulatedTetherAnchor anchor)) return;
-                var holder = anchor.getBehavior();
-                var strand = holder.getClientStrand();
-                if (!holder.ownsRope() || strand == null) return;
-                var part = Sable.HELPER.getContaining(tile) instanceof ClientSubLevel plot ? plot.renderPose() : null;
-                var points = strand.getPoints();
-                var previous = new Vector3d();
-                var current = new Vector3d();
-                var position = Vec3.atLowerCornerOf(tile.getBlockPos());
-                var vertices = buffers.getBuffer(TetherRenderer.ORDINARY);
-                double width = hovered(strand.getUuid()) ? .058 : .043;
-                for (int i = 1; i < points.size(); i++) {
-                    points.get(i - 1).renderPos(partialTick, previous);
-                    points.get(i).renderPos(partialTick, current);
-                    if (part != null) {
-                        part.transformPositionInverse(previous);
-                        part.transformPositionInverse(current);
-                    }
-                    var a = new Vec3(previous.x, previous.y, previous.z).subtract(position);
-                    var b = new Vec3(current.x, current.y, current.z).subtract(position);
-                    TetherRenderer.drawSegment(poses.last(), vertices, a, b, width, light);
+                if (tile instanceof SimulatedTetherAnchor anchor && anchor.getBehavior().ownsRope()) {
+                    RopeStrandRenderer.render(anchor, anchor.getBehavior(), partialTick, poses, buffers);
                 }
             }
         };

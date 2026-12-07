@@ -2,6 +2,7 @@ package space.sableorbit;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.client.Minecraft;
@@ -10,6 +11,11 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -23,12 +29,12 @@ import java.util.Map;
 import java.util.UUID;
 
 @EventBusSubscriber(modid = "sableorbits", value = Dist.CLIENT)
-final class TetherRenderer {
+public final class TetherRenderer {
     private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath("hbm", "textures/blocks/block_steel.png");
     private static final RenderType MATERIAL = RenderType.entityCutoutNoCull(TEXTURE);
-    static final RenderType ORDINARY = RenderType.entityCutoutNoCull(
-        ResourceLocation.withDefaultNamespace("textures/block/brown_wool.png"));
-    private static final double HALF_WIDTH = .034;
+    private static final double HALF_WIDTH = 3d / 32;
+    private static final double COLLAR_HALF_WIDTH = 7d / 64;
+    private static final double COLLAR_HALF_LENGTH = 1d / 16;
     private static TetherSync.Snapshot snapshot;
     private static long received;
     private static Map<UUID, TetherSync.Strand> previous = Map.of();
@@ -67,10 +73,12 @@ final class TetherRenderer {
 
     @SubscribeEvent
     static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES || snapshot == null || snapshot.strands().isEmpty()) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
         var client = Minecraft.getInstance();
         var level = client.level;
-        if (level == null || !level.dimension().location().equals(snapshot.dimension()) || level.getGameTime() - received > 16) return;
+        if (level == null) return;
+        drawPlacementPreview(event, client);
+        if (!hasSnapshot(level) || snapshot.strands().isEmpty()) return;
         var camera = event.getCamera().getPosition();
         var buffers = client.renderBuffers().bufferSource();
         var vertices = buffers.getBuffer(MATERIAL);
@@ -79,23 +87,51 @@ final class TetherRenderer {
             + event.getPartialTick().getGameTimeDeltaPartialTick(true)) / TetherSync.INTERVAL, 0, 1);
         var plots = SubLevelContainer.getContainer(level);
         for (var strand : snapshot.strands()) {
-            double width = SteelTethers.simulatedLoaded() && SimulatedTetherClient.hovered(strand.id()) ? HALF_WIDTH * 1.5 : HALF_WIDTH;
+            boolean hovered = SteelTethers.simulatedLoaded() && SimulatedTetherClient.hovered(strand.id());
             var old = previous.get(strand.id());
             if (old != null && old.points().size() != strand.points().size()) old = null;
-            for (int i = 1; i < strand.points().size(); i++) {
-                var a = strand.points().get(i - 1);
-                var b = strand.points().get(i);
-                if (old != null) {
-                    a = old.points().get(i - 1).lerp(a, fraction);
-                    b = old.points().get(i).lerp(b, fraction);
+            var centerline = centerline(strand, old, fraction, plots);
+            for (int i = 1; i < centerline.length; i++) {
+                var a = centerline[i - 1];
+                var b = centerline[i];
+                int light = LevelRenderer.getLightColor(level, BlockPos.containing(a.lerp(b, .5)));
+                drawSegment(pose, vertices, a.subtract(camera), b.subtract(camera), HALF_WIDTH,
+                    i == 1 || i == centerline.length - 1, hovered, light);
+                if (i < centerline.length - 1) {
+                    var tangent = b.subtract(a).normalize().add(centerline[i + 1].subtract(b).normalize()).normalize();
+                    var center = b.subtract(camera);
+                    var edge = tangent.scale(COLLAR_HALF_LENGTH);
+                    drawSegment(pose, vertices, center.subtract(edge), center.add(edge), COLLAR_HALF_WIDTH, true, hovered, light);
                 }
-                if (i == 1) a = anchor(plots, strand.start(), a);
-                if (i == strand.points().size() - 1) b = anchor(plots, strand.end(), b);
-                int light = LevelRenderer.getLightColor(level, BlockPos.containing(a));
-                drawSegment(pose, vertices, a.subtract(camera), b.subtract(camera), width, light);
             }
         }
         buffers.endBatch(MATERIAL);
+    }
+
+    private static boolean hasSnapshot(Level level) {
+        return snapshot != null && level.dimension().location().equals(snapshot.dimension()) && level.getGameTime() - received <= 16;
+    }
+
+    public static boolean attached(Level level, BlockPos pos) {
+        return hasSnapshot(level) && snapshot.strands().stream().anyMatch(strand ->
+            pos.equals(BlockPos.containing(strand.start().local())) || pos.equals(BlockPos.containing(strand.end().local())));
+    }
+
+    private static Vec3[] centerline(TetherSync.Strand strand, TetherSync.Strand old, double fraction, SubLevelContainer plots) {
+        var points = strand.points();
+        int last = points.size() - 1;
+        var first = old == null ? points.getFirst() : old.points().getFirst().lerp(points.getFirst(), fraction);
+        var end = old == null ? points.getLast() : old.points().getLast().lerp(points.getLast(), fraction);
+        var startResidual = anchor(plots, strand.start(), first).subtract(first);
+        var endResidual = anchor(plots, strand.end(), end).subtract(end);
+        var result = new Vec3[points.size()];
+        for (int i = 0; i <= last; i++) {
+            var point = old == null ? points.get(i) : old.points().get(i).lerp(points.get(i), fraction);
+            // Move only the residual between the sampled and rendered anchors. The
+            // solver's interior shape still supplies the bend and the slack.
+            result[i] = point.add(startResidual.lerp(endResidual, (double) i / last));
+        }
+        return result;
     }
 
     private static Vec3 anchor(SubLevelContainer plots, TetherSync.Anchor anchor, Vec3 fallback) {
@@ -104,25 +140,115 @@ final class TetherRenderer {
             ? plot.renderPose().transformPosition(anchor.local()) : fallback;
     }
 
-    static void drawSegment(PoseStack.Pose pose, VertexConsumer vertices, Vec3 a, Vec3 b, double width, int light) {
+    private static void drawSegment(PoseStack.Pose pose, VertexConsumer vertices, Vec3 a, Vec3 b,
+                                    double width, boolean cap, boolean hovered, int light) {
         if (a.distanceToSqr(b) < 1e-8) return;
+        // UV direction and basis are functions of geometry, independent of which
+        // end owns or was selected first.
+        if (a.x > b.x || a.x == b.x && (a.y > b.y || a.y == b.y && a.z > b.z)) {
+            var end = b;
+            b = a;
+            a = end;
+        }
         var along = b.subtract(a).normalize();
         var reference = Math.abs(along.y) > .9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
-        var side = along.cross(reference).normalize();
-        var up = side.cross(along).normalize();
-        strip(pose, vertices, a, b, side.scale(width), up, light);
-        strip(pose, vertices, a, b, up.scale(width), side, light);
+        var side = reference.cross(along).normalize();
+        var up = along.cross(side);
+        var topRight = side.add(up).scale(width);
+        var topLeft = up.subtract(side).scale(width);
+        var bottomLeft = topRight.reverse();
+        var bottomRight = topLeft.reverse();
+        int color = hovered ? 0xffebfaff : -1;
+        face(pose, vertices, a, b, topRight, topLeft, up, color, light);
+        face(pose, vertices, a, b, topLeft, bottomLeft, side.reverse(), color, light);
+        face(pose, vertices, a, b, bottomLeft, bottomRight, up.reverse(), color, light);
+        face(pose, vertices, a, b, bottomRight, topRight, side, color, light);
+        if (cap) {
+            cap(pose, vertices, a, topRight, topLeft, bottomLeft, bottomRight, along.reverse(), color, light);
+            cap(pose, vertices, b, topLeft, topRight, bottomRight, bottomLeft, along, color, light);
+        }
     }
 
-    private static void strip(PoseStack.Pose pose, VertexConsumer out, Vec3 start, Vec3 end, Vec3 edge, Vec3 normal, int light) {
-        vertex(pose, out, start.add(edge), normal, 0, 0, light);
-        vertex(pose, out, start.subtract(edge), normal, .125f, 0, light);
-        vertex(pose, out, end.subtract(edge), normal, .125f, 1, light);
-        vertex(pose, out, end.add(edge), normal, 0, 1, light);
+    private static void face(PoseStack.Pose pose, VertexConsumer out, Vec3 start, Vec3 end,
+                             Vec3 a, Vec3 b, Vec3 normal, int color, int light) {
+        vertex(pose, out, start.add(a), normal, .375f, 0, color, light);
+        vertex(pose, out, end.add(a), normal, .375f, 1, color, light);
+        vertex(pose, out, end.add(b), normal, .625f, 1, color, light);
+        vertex(pose, out, start.add(b), normal, .625f, 0, color, light);
     }
 
-    private static void vertex(PoseStack.Pose pose, VertexConsumer out, Vec3 position, Vec3 normal, float u, float v, int light) {
-        out.addVertex(pose.pose(), (float)position.x, (float)position.y, (float)position.z).setColor(-1).setUv(u, v)
+    private static void cap(PoseStack.Pose pose, VertexConsumer out, Vec3 center,
+                            Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, int color, int light) {
+        vertex(pose, out, center.add(a), normal, .375f, .375f, color, light);
+        vertex(pose, out, center.add(b), normal, .625f, .375f, color, light);
+        vertex(pose, out, center.add(c), normal, .625f, .625f, color, light);
+        vertex(pose, out, center.add(d), normal, .375f, .625f, color, light);
+    }
+
+    private static void vertex(PoseStack.Pose pose, VertexConsumer out, Vec3 position, Vec3 normal,
+                               float u, float v, int color, int light) {
+        out.addVertex(pose.pose(), (float)position.x, (float)position.y, (float)position.z).setColor(color).setUv(u, v)
             .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, (float)normal.x, (float)normal.y, (float)normal.z);
+    }
+
+    record PlacementPreview(Vec3 first, Vec3 second, boolean inRange, boolean attachable) {}
+
+    static PlacementPreview placementPreview(Level level, ItemStack held, BlockHitResult hit) {
+        if (!SteelTethers.isSteelTether(held) || hit.getType() != HitResult.Type.BLOCK) return null;
+        var start = SteelTethers.pendingStart(level, held);
+        if (start == null) return null;
+        var first = project(level, start, start.getCenter());
+        var target = hit.getBlockPos();
+        var hitWorld = project(level, target, hit.getLocation());
+        double range = SteelTethers.placementRange();
+        boolean inRange = first.distanceToSqr(hitWorld) < range * range;
+        boolean attachable = inRange && !start.equals(target) && !attached(level, target)
+            && (SteelTethers.simulatedLoaded() ? SimulatedTetherClient.canAttach(level, start, target)
+                : level.getBlockState(target).getBlock() instanceof SteelTetherAnchor);
+        if (attachable) return new PlacementPreview(first, project(level, target, target.getCenter()), true, true);
+        var end = inRange ? null : first.add(hitWorld.subtract(first).normalize().scale(range - .5));
+        return new PlacementPreview(first, end, inRange, false);
+    }
+
+    private static void drawPlacementPreview(RenderLevelStageEvent event, Minecraft client) {
+        var player = client.player;
+        var level = client.level;
+        if (player == null || level == null || client.screen != null || !(client.hitResult instanceof BlockHitResult hit)) return;
+        for (var hand : InteractionHand.values()) {
+            var preview = placementPreview(level, player.getItemInHand(hand), hit);
+            if (preview == null) continue;
+            var camera = event.getCamera().getPosition();
+            var buffers = client.renderBuffers().bufferSource();
+            var boxes = buffers.getBuffer(RenderType.debugFilledBox());
+            float red = preview.attachable() ? .55f : 1f;
+            float green = preview.attachable() ? .85f : preview.inRange() ? .58f : .19f;
+            float blue = preview.attachable() ? .22f : .12f;
+            var first = preview.first().subtract(camera);
+            var second = preview.second() == null ? null : preview.second().subtract(camera);
+            marker(event.getPoseStack(), boxes, first, 1d / 6, red, green, blue);
+            if (second != null) marker(event.getPoseStack(), boxes, second, 1d / 6, red, green, blue);
+            if (preview.attachable() && second != null) {
+                double distance = first.distanceTo(second);
+                int stride = Math.max(1, (int)Math.ceil(distance / 96));
+                var delta = first.subtract(second).normalize();
+                for (int i = stride; i < (int) distance; i += stride) {
+                    marker(event.getPoseStack(), boxes, second.add(delta.scale(i)),
+                        1d / 16, red, green, blue);
+                }
+            }
+            buffers.endBatch(RenderType.debugFilledBox());
+            break;
+        }
+    }
+
+    private static Vec3 project(Level level, BlockPos storage, Vec3 pos) {
+        return Sable.HELPER.getContaining(level, storage) instanceof ClientSubLevel plot
+            ? plot.renderPose().transformPosition(pos) : pos;
+    }
+
+    private static void marker(PoseStack poses, VertexConsumer boxes, Vec3 point, double radius,
+                               float red, float green, float blue) {
+        LevelRenderer.addChainedFilledBoxVertices(poses, boxes, point.x - radius, point.y - radius, point.z - radius,
+            point.x + radius, point.y + radius, point.z + radius, red, green, blue, 1);
     }
 }
