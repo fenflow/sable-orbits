@@ -92,6 +92,7 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
     }
 
     public static GravityFrame resolve(Entity entity) {
+        if (entity instanceof Player && StationAssemblyEditor.isEditor(entity.level())) return UPRIGHT;
         boolean orbit = OrbitSpaces.isolated(entity.level());
         var surface = entity.getExistingDataOrNull(SURFACE);
         if (surface != null && orbit == (surface.gravity >= 0) && surface.gravity != 0) {
@@ -113,6 +114,10 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
     /** The server owns both room membership and the identity of the floor used during a jump. */
     public static void update(Entity entity) {
         if (!(entity.level() instanceof ServerLevel level) || !(entity instanceof LivingEntity || nonliving(entity))) return;
+        if (entity instanceof Player && StationAssemblyEditor.isEditor(level)) {
+            if (entity.hasData(SURFACE)) entity.removeData(SURFACE);
+            return;
+        }
         var previous = entity.getExistingDataOrNull(SURFACE);
         boolean orbit = OrbitSpaces.isolated(level);
         // Terrain drops without a Sable contact do not need a planetary floor query.

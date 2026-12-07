@@ -9,7 +9,6 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
-import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -24,8 +23,8 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.BlockIgnoreProcessor;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -38,6 +37,7 @@ final class LooseStations {
     private static final String DERELICT_PREFIX = "station_derelict_";
     private static final String RETURN = "sableorbits_derelict_return";
     private static final int MINUTE = 20 * 60;
+    private static final Vec3 ARRIVAL = new Vec3(512.5, 128.5, 512.5);
     private static final List<Block> SKIP = List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.VOID_AIR, Blocks.STRUCTURE_VOID, Blocks.STRUCTURE_BLOCK);
 
     static void tick(MinecraftServer server) {
@@ -52,7 +52,7 @@ final class LooseStations {
         }
         for (var body : bodies) {
             if (world.random.nextInt(30) != 0) continue;
-            StationStructures.pick(world, body.name, StationStructures.Kind.ORBITAL)
+            StationStructures.pickOrbital(world, body.name)
                 .ifPresent(template -> discover(world, body, template));
         }
     }
@@ -63,7 +63,13 @@ final class LooseStations {
     }
 
     static ServerSubLevel discover(ServerLevel source, SolarSystem.Body body, ResourceLocation template) {
-        var hull = spawn(source, body, template);
+        return discover(source, body, new StationStructures.OrbitalEntry(template, false));
+    }
+
+    static ServerSubLevel discover(ServerLevel source, SolarSystem.Body body, StationStructures.OrbitalEntry entry) {
+        var hull = entry.assembly()
+            ? StationStructures.assembly(source, entry.id()).map(assembly -> spawnAssembly(source, body, assembly, entry.id().toString(), false)).orElse(null)
+            : spawn(source, body, entry.id());
         if (hull != null) {
             var message = Component.literal("Old space station detected around " + body.name + ": " + hull.getName()
                 + ". Its orbit is decaying.");
@@ -86,11 +92,15 @@ final class LooseStations {
 
     static ServerSubLevel spawn(ServerLevel source, SolarSystem.Body body, ResourceLocation structure) {
         var template = source.getStructureManager().get(structure);
-        return template.isEmpty() ? null : spawn(source, body, template.get(), structure.toString(), false);
+        return template.isEmpty() ? null : spawnTemplate(source, body, template.get(), structure.toString(), false);
     }
 
     static ServerSubLevel spawnPreview(ServerLevel source, SolarSystem.Body body, StructureTemplate template, String nameForLog) {
-        return spawn(source, body, template, nameForLog, true);
+        return spawnTemplate(source, body, template, nameForLog, true);
+    }
+
+    static ServerSubLevel spawnPreview(ServerLevel source, SolarSystem.Body body, StationAssembly assembly, String nameForLog) {
+        return spawnAssembly(source, body, assembly, nameForLog, true);
     }
 
     static boolean isTemporaryOrbit(ServerLevel level) {
@@ -98,8 +108,21 @@ final class LooseStations {
             && level.dimension().location().getPath().startsWith(DERELICT_PREFIX);
     }
 
-    private static ServerSubLevel spawn(ServerLevel source, SolarSystem.Body body, StructureTemplate template, String nameForLog,
-                                        boolean preview) {
+    private static ServerSubLevel spawnTemplate(ServerLevel source, SolarSystem.Body body, StructureTemplate template,
+                                               String nameForLog, boolean preview) {
+        return spawn(source, body, nameForLog, preview, orbit -> {
+            var hull = placeHull(orbit, template);
+            return hull == null ? null : new StationAssemblyPlacement.Placed(hull, List.of(hull));
+        });
+    }
+
+    private static ServerSubLevel spawnAssembly(ServerLevel source, SolarSystem.Body body, StationAssembly assembly,
+                                               String nameForLog, boolean preview) {
+        return spawn(source, body, nameForLog, preview, orbit -> StationAssemblyPlacement.place(orbit, assembly, ARRIVAL, false));
+    }
+
+    private static ServerSubLevel spawn(ServerLevel source, SolarSystem.Body body, String nameForLog, boolean preview,
+                                       java.util.function.Function<ServerLevel, StationAssemblyPlacement.Placed> placer) {
         var server = source.getServer();
         var data = StationData.get(server);
         var address = StationLife.freeAddress(data);
@@ -116,31 +139,56 @@ final class LooseStations {
             OrbitSpaces.retire(orbit);
             return null;
         }
-        var hull = placeHull(orbit, template);
-        if (hull == null) {
+        var placed = placer.apply(orbit);
+        if (placed == null) {
             Sable.LOGGER.warn("Could not place orbital station structure {}", nameForLog);
             OrbitSpaces.retire(orbit);
             return null;
         }
-        var station = data.addStation(address[0], address[1], body);
-        station.hasStation = true;
-        station.name = (preview ? "Workshop derelict " : "Derelict ") + address[0] + ", " + address[1];
-        hull.setName(station.name);
-        var tag = new CompoundTag();
-        tag.putUUID("root", hull.getUniqueId());
-        tag.putInt("x", address[0]);
-        tag.putInt("z", address[1]);
-        tag.putLong(EXPIRES, server.overworld().getGameTime() + source.random.nextIntBetweenInclusive(5 * MINUTE, 15 * MINUTE));
-        Stations.set(hull, tag);
-        var generation = new CompoundTag();
-        generation.putUUID("id", hull.getUniqueId());
-        generation.putString("body", body.name);
-        generation.putBoolean("TrackEntities", true);
+        var hull = placed.root();
         var spaces = OrbitSpaces.data(server);
-        spaces.derelictOrbits.put(orbit.dimension().location().getPath(), generation);
-        spaces.setDirty();
-        data.setDirty();
-        return hull;
+        OrbitalStation station = null;
+        try {
+            station = data.addStation(address[0], address[1], body);
+            station.hasStation = true;
+            station.name = (preview ? "Workshop derelict " : "Derelict ") + address[0] + ", " + address[1];
+            hull.setName(station.name);
+            var tag = new CompoundTag();
+            tag.putUUID("root", hull.getUniqueId());
+            tag.putInt("x", address[0]);
+            tag.putInt("z", address[1]);
+            tag.putLong(EXPIRES, server.overworld().getGameTime() + source.random.nextIntBetweenInclusive(5 * MINUTE, 15 * MINUTE));
+            Stations.set(hull, tag);
+            var member = tag.copy();
+            member.remove(EXPIRES);
+            for (var part : placed.parts()) {
+                if (part != hull) Stations.set(part, member.copy());
+            }
+            var generation = new CompoundTag();
+            generation.putUUID("id", hull.getUniqueId());
+            generation.putString("body", body.name);
+            generation.putBoolean("TrackEntities", true);
+            spaces.derelictOrbits.put(orbit.dimension().location().getPath(), generation);
+            spaces.setDirty();
+            data.setDirty();
+            return hull;
+        } catch (RuntimeException failure) {
+            Sable.LOGGER.error("Could not register orbital station structure {}", nameForLog, failure);
+            StationAssemblyPlacement.remove(placed);
+            if (station != null) StationLife.deregister(data, station);
+            spaces.addresses.remove(address[0] + "," + address[1]);
+            spaces.setDirty();
+            OrbitSpaces.retire(orbit);
+            return null;
+        }
+    }
+
+    static List<ServerSubLevel> members(ServerSubLevel root) {
+        return Stations.loaded(root.getLevel()).stream().filter(part -> !part.isRemoved() && Stations.root(part) == root).toList();
+    }
+
+    static boolean isDerelict(ServerSubLevel root) {
+        return Stations.info(root).contains(EXPIRES);
     }
 
     private static ServerSubLevel placeHull(ServerLevel orbit, StructureTemplate template) {
@@ -149,11 +197,7 @@ final class LooseStations {
         var plots = SubLevelContainer.getContainer(orbit);
         // Transfers retain plot addresses. Use a high vacant slot so ordinary player ships, which
         // assemble from the low end of the same grid, can actually rendezvous with this station.
-        var occupied = new BitSet();
-        for (var level : orbit.getServer().getAllLevels()) {
-            var other = SubLevelContainer.getContainer(level);
-            if (other != null) occupied.or(other.getOccupancy());
-        }
+        var occupied = StationAssemblyPlacement.occupied(orbit);
         int side = 1 << plots.getLogSideLength();
         int index = occupied.previousClearBit(side * side - 1);
         if (index < 0) return null;
@@ -203,10 +247,7 @@ final class LooseStations {
             Sable.LOGGER.error("Could not stage a derelict station in {}", orbit.dimension().location(), error);
             return null;
         } finally {
-            if (!placed) {
-                StationMachines.depart(hull);
-                plots.removeSubLevel(hull, SubLevelRemovalReason.REMOVED);
-            }
+            if (!placed) StationAssemblyPlacement.discard(hull);
         }
     }
 
@@ -215,18 +256,14 @@ final class LooseStations {
         var server = orbit.getServer();
         var station = Stations.nativeStation(root);
         if (station == null) return;
-        var plots = SubLevelContainer.getContainer(orbit);
         // Restore the complete saved guest/fragment set before making a destruction decision on startup.
         if (!ready(orbit)) return;
-        var members = Stations.loaded(orbit).stream().filter(part -> Stations.root(part) == root).toList();
+        var members = members(root);
         var visitors = Stations.loaded(orbit).stream().filter(part -> !part.isRemoved() && !members.contains(part)
             && Stations.root(part) != null && Stations.nativeStation(part) != null && StationLife.intact(part)).toList();
         for (var player : List.copyOf(orbit.players()))
             if (!finishVisit(player, station.orbiting, visitors)) remember(player);
-        for (var part : members) {
-            StationMachines.depart(part);
-            plots.removeSubLevel(part, SubLevelRemovalReason.REMOVED);
-        }
+        members.forEach(StationAssemblyPlacement::discard);
         if (StationWorkshop.isPreviewOrbit(orbit)) WorkshopOrbit.removePlatforms(orbit);
         if (OrbitSpaces.noPlots(orbit) && orbit.players().isEmpty()) {
             OrbitHazards.clearRetiredCopy(orbit);

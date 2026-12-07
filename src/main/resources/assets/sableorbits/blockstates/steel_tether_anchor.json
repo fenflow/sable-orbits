@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "facing=up": {
+      "model": "sableorbits:block/steel_tether_anchor"
+    },
+    "facing=down": {
+      "model": "sableorbits:block/steel_tether_anchor",
+      "x": 180
+    },
+    "facing=north": {
+      "model": "sableorbits:block/steel_tether_anchor",
+      "x": 90
+    },
+    "facing=south": {
+      "model": "sableorbits:block/steel_tether_anchor",
+      "x": 90,
+      "y": 180
+    },
+    "facing=west": {
+      "model": "sableorbits:block/steel_tether_anchor",
+      "x": 90,
+      "y": 270
+    },
+    "facing=east": {
+      "model": "sableorbits:block/steel_tether_anchor",
+      "x": 90,
+      "y": 90
+    }
+  }
+}

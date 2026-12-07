@@ -8,8 +8,10 @@ import dev.ryanhcode.sable.Sable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -34,6 +36,7 @@ import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -138,6 +141,14 @@ final class DockingPortBlock extends BaseEntityBlock {
 
     @Override protected MapCodec<DockingPortBlock> codec() { return CODEC; }
     @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
+    @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (player.isSecondaryUseActive() || !player.getMainHandItem().isEmpty()) return InteractionResult.PASS;
+        var port = tileAt(level, pos);
+        if (port == null) return InteractionResult.PASS;
+        if (player instanceof ServerPlayer pilot && !DockingPortMenu.open(pilot, port, pos)) return InteractionResult.FAIL;
+        return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return shapes.get(state.setValue(POWERED, false));
     }
@@ -234,7 +245,7 @@ final class DockingPortBlock extends BaseEntityBlock {
         if (section == 0) refreshPower(level, pos, state);
     }
 
-    private void refreshPower(ServerLevel level, BlockPos pos, BlockState state) {
+    void refreshPower(ServerLevel level, BlockPos pos, BlockState state) {
         boolean powered = (!wide() || complete(level, pos, state)) && cells(pos, state).stream().anyMatch(level::hasNeighborSignal);
         if (powered == state.getValue(POWERED) || !level.setBlock(pos, state.setValue(POWERED, powered), UPDATE_CLIENTS)) return;
         if (powered) {

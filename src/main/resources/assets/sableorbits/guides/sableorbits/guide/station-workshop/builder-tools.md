@@ -6,6 +6,8 @@ navigation:
 item_ids:
   - sableorbits:station_builder
   - sableorbits:station_trigger
+  - sableorbits:steel_tether
+  - sableorbits:steel_tether_anchor
 ---
 
 # Station Builder Tools
@@ -41,3 +43,13 @@ To edit a saved structure, choose it with **Browse** or enter its template ID. C
 **Test moving** spawns the selected build as a private, moving derelict. You arrive on a 3×3 Sable platform 150 blocks from its hull, moving alongside it as in a rendezvous. **Test falling** places the build in the fallen-wreck range as it would appear after impact. Hold Shift when choosing either button to test the draft ID entered in the workshop. **Reset test** starts a fresh copy, and **Leave test** returns you to the build area.
 
 Set a template ID and **Save draft**. Choose the body and event type, then use **Preview export**. Reopen the workshop to export the pack. The server prints the folder location. Install that folder as a datapack to add the wreck and its referenced authored loot tables to the event pool.
+
+## Build an assembly
+
+Open **Assembly** on the wand. Choose **Add part** and use the wand on each assembled Sable hull you want to include, then select the main hull. **Enter edit orbit** copies the selection to your private Creative space. An empty selection starts with a small hull. Use **New hull** to make another part. **Tools** opens the regular corner, trigger, loot, and salvage tools. A two-corner selection can also become a new hull with **Add two-corner selection**.
+
+Walk and fly as in ordinary Creative. Physics starts frozen. Choose a part and enter movement or rotation relative to the main hull, then inspect the preview outline before applying it. Select a connection to highlight its endpoints. Use **Run physics** to let a docking pair latch or settle a tether. Right-click a docking port with an empty hand to choose whether it locks rotation. Removing power still releases the dock.
+
+Use a **Steel Tether** on two **Steel Tether Anchors** to connect them. Shears cut the line at either endpoint. With Simulated installed, either type of rope can use a Steel Tether Anchor, and steel tethers can use Simulated rope connectors and winches.
+
+**Save draft** writes one assembly NBT with its parts and connections. **Test moving** enters a live copy. **Leave test** returns you to the edit orbit, and **Leave edit orbit** returns to your original world location. Choose a body and **Export orbital pack** to add the saved assembly to that body's event pool. Install the exported pack and run `/reload` to make it available to orbital events.

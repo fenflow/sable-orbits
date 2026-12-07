@@ -14,6 +14,7 @@ import com.hbm.uninos.graph.LevelNodeGraph;
 import com.mojang.logging.LogUtils;
 import dev.golem.core.world.Protection;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -107,7 +108,7 @@ final class WorkshopPlacement {
             });
             // Load the complete geometry before applying machine data or sending any neighbor updates.
             for (var cell : cells.values()) {
-                if (!loadTile(level, cell)) {
+                if (!loadTile(level, cell, true)) {
                     return rollback(level, snapshots, stagedOwners,
                         "Could not load the block data at " + cell.position().toShortString() + ".");
                 }
@@ -140,6 +141,53 @@ final class WorkshopPlacement {
         return null;
     }
 
+    static void placeOnFreshPlot(ServerLevel level, BlockPos origin, List<StructureTemplate.StructureBlockInfo> blocks,
+                                 boolean draft) {
+        var cells = new LinkedHashMap<BlockPos, Cell>();
+        for (var block : blocks) {
+            var state = block.state();
+            if (draft && state.getBlock() instanceof StationTrigger)
+                state = StationTrigger.editingState(state).setValue(BlockStateProperties.POWERED, false);
+            var pos = origin.offset(block.pos());
+            if (cells.putIfAbsent(pos, new Cell(pos, state, block.nbt())) != null)
+                throw new IllegalArgumentException("Duplicate structure cell at " + pos.toShortString() + ".");
+        }
+        BlockMultiblockCore.withoutTeardown(() -> {
+            for (var cell : cells.values()) setStaged(level, cell.position(), cell.state());
+        });
+        for (var cell : cells.values()) {
+            if (!loadTile(level, cell, draft))
+                throw new IllegalArgumentException("Could not restore the block data at " + cell.position().toShortString() + ".");
+        }
+        var owners = foldedOwners(level, cells);
+        for (var cell : cells.values()) {
+            if (MultiblockSurface.isFoldedCell(cell.state()) && !owners.containsKey(cell.position()))
+                throw new IllegalArgumentException("An HBM multiblock cell has no machine in this part.");
+        }
+        owners.forEach((cell, owner) -> MultiblockCoreIndex.put(level, cell, owner));
+        // Both pylon graph nodes must exist before adding their saved remote link.
+        for (var cell : cells.values()) {
+            if (level.getBlockEntity(cell.position()) instanceof TileEntityPylonBase pylon) pylon.clearRemoved();
+        }
+        restoreNetworks(level, origin, cells);
+        for (var cell : cells.values()) {
+            level.markAndNotifyBlock(cell.position(), level.getChunkAt(cell.position()), AIR, cell.state(),
+                Block.UPDATE_ALL | Block.UPDATE_KNOWN_SHAPE, Block.UPDATE_LIMIT);
+        }
+    }
+
+    static void removeFreshPlotLinks(ServerSubLevel part) {
+        var level = part.getLevel();
+        for (var holder : part.getPlot().getLoadedChunks()) {
+            for (var tile : holder.getChunk().getBlockEntities().values()) {
+                if (!(tile instanceof TileEntityPylonBase pylon) || pylon.getConnected().isEmpty()) continue;
+                var graph = PowerGraph.get(level);
+                var source = pylon.getBlockPos().asLong();
+                for (var peer : pylon.getConnected()) graph.removeRemoteLink(source, peer.asLong());
+            }
+        }
+    }
+
     private static void clearCell(ServerLevel level, BlockPos pos) {
         var previous = level.getBlockState(pos);
         var tile = level.getBlockEntity(pos);
@@ -158,7 +206,7 @@ final class WorkshopPlacement {
         }
     }
 
-    private static boolean loadTile(ServerLevel level, Cell cell) {
+    private static boolean loadTile(ServerLevel level, Cell cell, boolean draft) {
         var source = cell.data();
         // Continuum folded cells implement the entity-block API but have no tile of their own.
         if (source == null) return true;
@@ -167,7 +215,8 @@ final class WorkshopPlacement {
         if (tile == null) return false;
         var data = source.copy();
         if (tile instanceof StationTrigger.Tile) {
-            data.putBoolean("Draft", true);
+            if (draft) data.putBoolean("Draft", true);
+            else data.remove("Draft");
             data.remove("Runtime");
         } else if (tile instanceof StationSalvage.Tile) {
             data.remove("spent");
@@ -177,7 +226,7 @@ final class WorkshopPlacement {
             // Old templates have only absolute links. Never attach a copy to that original location.
             data.putInt("conCount", 0);
         }
-        if (tile instanceof RandomizableContainerBlockEntity) StationLootContainers.restoreDraftBinding(level, data);
+        if (draft && tile instanceof RandomizableContainerBlockEntity) StationLootContainers.restoreDraftBinding(level, data);
         tile.loadWithComponents(data, level.registryAccess());
         tile.setChanged();
         return true;

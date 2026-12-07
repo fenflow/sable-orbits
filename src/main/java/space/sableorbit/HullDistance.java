@@ -83,7 +83,7 @@ final class HullDistance {
     }
 
     static List<Node> sections(ServerSubLevel station) {
-        return sections(Flight.group(station));
+        return sections(Rendezvous.spatialParts(station));
     }
 
     private static List<Node> sections(List<ServerSubLevel> parts) {

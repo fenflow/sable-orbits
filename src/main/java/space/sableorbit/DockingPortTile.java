@@ -12,12 +12,16 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 
 import javax.annotation.Nullable;
@@ -31,6 +35,8 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
 
     private PortCoupling coupling;
     private Address savedPeer;
+    private Quaterniond savedRotation;
+    private boolean rotationUnlocked;
     private long resolveDeadline = Long.MIN_VALUE;
 
     DockingPortTile(BlockPos pos, BlockState state) {
@@ -77,6 +83,22 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
 
     @Nullable DockingPortTile partner() {
         return coupling != null && coupling.docked() ? coupling.other(this) : null;
+    }
+
+    boolean rotationLocked() { return !rotationUnlocked; }
+
+    boolean latchRotationLocked() { return coupling != null && coupling.docked() && coupling.rotationLocked(); }
+
+    boolean setRotationLocked(boolean locked) {
+        if (!(level instanceof ServerLevel server)) return false;
+        if (rotationLocked() == locked) return true;
+        rotationUnlocked = !locked;
+        if (coupling != null && !coupling.refreshRotation(server)) {
+            rotationUnlocked = locked;
+            return false;
+        }
+        setChanged();
+        return true;
     }
 
     void powerChanged() {
@@ -139,18 +161,35 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
         var plot = plot();
         var peerPlot = peer.plot();
         if (!address().equals(peer.savedPeer) || !matching(peer) || plot == peerPlot
-                || worldCenter(plot).distanceSquared(peer.worldCenter(peerPlot)) > .5 * .5) {
+                || !(worldCenter(plot).distanceSquared(peer.worldCenter(peerPlot)) <= .5 * .5)) {
             disconnect();
             return false;
         }
         if (plot != null && (peerPlot == null || worldPosition.compareTo(peer.worldPosition) < 0)) {
-            var restored = new PortCoupling(this, plot, peer, peerPlot);
+            var restored = new PortCoupling(this, plot, peer, peerPlot, savedRotation);
             if (!restored.canRestore()) {
                 disconnect();
                 return false;
             }
             if (restored.lock(server)) connect(peer, restored);
         }
+        return true;
+    }
+
+    boolean restoreWorkshopLatch(DockingPortTile peer) {
+        if (!(level instanceof ServerLevel server) || peer.level != server) return false;
+        if (partner() == peer) return true;
+        if (coupling != null || savedPeer != null || peer.coupling != null || peer.savedPeer != null) return false;
+        var plot = plot();
+        var peerPlot = peer.plot();
+        if (plot == null || peerPlot == null || plot == peerPlot) return false;
+        ((DockingPortBlock)getBlockState().getBlock()).refreshPower(server, worldPosition, getBlockState());
+        ((DockingPortBlock)peer.getBlockState().getBlock()).refreshPower(server, peer.worldPosition, peer.getBlockState());
+        if (!powered() || !matching(peer)) return false;
+        var restored = new PortCoupling(this, plot, peer, peerPlot, PortCoupling.relativeRotation(plot, peerPlot));
+        if (!restored.canRestore() || !restored.lock(server)) return false;
+        connect(peer, restored);
+        restored.savePeers();
         return true;
     }
 
@@ -190,8 +229,9 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
         peer.coupling = link;
     }
 
-    void savePeer(DockingPortTile peer) {
+    void savePeer(DockingPortTile peer, @Nullable Quaterniondc rotation) {
         savedPeer = peer.address();
+        savedRotation = rotation == null ? null : new Quaterniond(rotation);
         resolveDeadline = Long.MIN_VALUE;
         setChanged();
     }
@@ -199,6 +239,7 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
     void clearPeer() {
         if (savedPeer == null) return;
         savedPeer = null;
+        savedRotation = null;
         resolveDeadline = Long.MIN_VALUE;
         setChanged();
     }
@@ -220,19 +261,35 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
 
     @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
+        if (rotationUnlocked) tag.putBoolean("rotationUnlocked", true);
         if (savedPeer != null) {
             var peer = new CompoundTag();
             peer.putLong("pos", savedPeer.pos.asLong());
             if (savedPeer.plot != null) peer.putUUID("plot", savedPeer.plot);
+            if (savedRotation != null) {
+                var rotation = new ListTag();
+                rotation.add(DoubleTag.valueOf(savedRotation.x));
+                rotation.add(DoubleTag.valueOf(savedRotation.y));
+                rotation.add(DoubleTag.valueOf(savedRotation.z));
+                rotation.add(DoubleTag.valueOf(savedRotation.w));
+                peer.put("rotation", rotation);
+            }
             tag.put("dockedPeer", peer);
         }
     }
 
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        rotationUnlocked = tag.getBoolean("rotationUnlocked");
         var peer = tag.getCompound("dockedPeer");
         savedPeer = peer.contains("pos", Tag.TAG_LONG)
             ? new Address(BlockPos.of(peer.getLong("pos")), peer.hasUUID("plot") ? peer.getUUID("plot") : null) : null;
+        savedRotation = null;
+        var rotation = peer.getList("rotation", Tag.TAG_DOUBLE);
+        if (savedPeer != null && rotation.size() == 4) {
+            var relative = new Quaterniond(rotation.getDouble(0), rotation.getDouble(1), rotation.getDouble(2), rotation.getDouble(3));
+            if (relative.isFinite() && Math.abs(relative.lengthSquared() - 1) < .01) savedRotation = relative.normalize();
+        }
         resolveDeadline = Long.MIN_VALUE;
     }
 

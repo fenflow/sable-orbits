@@ -29,8 +29,10 @@ final class WorkshopOrbit {
         ServerSubLevel platform = null;
         boolean arrived = false;
         try {
+            var members = Rendezvous.spatialParts(derelict);
             var hostBounds = derelict.boundingBox().toMojang();
             var hostCenter = hostBounds.getCenter();
+            for (var part : members) hostBounds = hostBounds.minmax(part.boundingBox().toMojang());
             var pose = new Pose3d();
             pose.position().set(hostBounds.maxX + Rendezvous.ARRIVAL_CLEARANCE + 1.5, hostCenter.y, hostCenter.z);
             platform = (ServerSubLevel)plots.allocateNewSubLevel(pose);
@@ -46,7 +48,7 @@ final class WorkshopOrbit {
             platformPose.rotationPoint().set(mass);
             plot.updateBoundingBox();
             platform.forceUpdateGlobalBounds();
-            var offset = Rendezvous.withArrivalClearance(HullDistance.hull(List.of(derelict)),
+            var offset = Rendezvous.withArrivalClearance(HullDistance.hull(members),
                 HullDistance.hull(List.of(platform)), Vec3.ZERO);
             if (offset == null) return false;
 
@@ -56,7 +58,12 @@ final class WorkshopOrbit {
             platform.updateLastPose();
             var platformBody = RigidBodyHandle.of(platform);
             if (platformBody == null || !platformBody.isValid()) return false;
-            hostBody.addLinearAndAngularVelocity(new Vector3d(1.5, 0, 0), new Vector3d(0, .04, 0));
+            for (var member : members) {
+                var body = RigidBodyHandle.of(member);
+                if (body == null || !body.isValid()) return false;
+                body.addLinearAndAngularVelocity(new Vector3d(1.5, 0, 0),
+                    members.size() == 1 ? new Vector3d(0, .04, 0) : new Vector3d());
+            }
             var hostVelocity = hostBody.getLinearVelocity(new Vector3d());
             platformBody.addLinearAndAngularVelocity(hostVelocity.sub(platformBody.getLinearVelocity()), new Vector3d());
 

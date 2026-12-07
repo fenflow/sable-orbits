@@ -9,6 +9,8 @@ try {
         'ntmspace' = 'https://mediafilez.forgecdn.net/files/9929/101/ntmspace-neoforge-1.0.4-1.21.1.jar'
         'hbm' = 'https://mediafilez.forgecdn.net/files/9928/884/hbm-neoforge-1.0.7-1.21.1.jar'
         'golemcore' = 'https://mediafilez.forgecdn.net/files/9928/728/golemcore-neoforge-1.0.7-1.21.1.jar'
+        'create' = 'https://mediafilez.forgecdn.net/files/7963/363/create-1.21.1-6.0.10.jar'
+        'aero' = 'https://cdn.modrinth.com/data/oWaK0Q19/versions/44pLdPGg/create-aeronautics-bundled-1.21.1-1.3.2.jar'
     }
     # These stable filenames may already hold older builds in an existing checkout.
     $pinnedHashes = @{
@@ -20,8 +22,6 @@ try {
     if ($TestPack) {
         $files += @{
             "typewriter" = "https://cdn.modrinth.com/data/lDYpnxit/versions/Zu7emlh1/drivebywire-typewriter-1.2.0.jar"
-            "create" = "https://mediafilez.forgecdn.net/files/7963/363/create-1.21.1-6.0.10.jar"
-            "aero" = "https://cdn.modrinth.com/data/oWaK0Q19/versions/44pLdPGg/create-aeronautics-bundled-1.21.1-1.3.2.jar"
             "gemrender" = "https://mediafilez.forgecdn.net/files/9668/87/gemrender-0.1.22.jar"
             "hbmsable" = "https://mediafilez.forgecdn.net/files/9980/259/hbm-continuum-x-sable-1.21.1-1.4.1.jar"
             "jei" = "https://mediafilez.forgecdn.net/files/9318/777/jei-1.21.1-neoforge-19.70.0.458.jar"
@@ -85,6 +85,8 @@ try {
     }
     Push-Location .deps
     try {
-        if ($TestPack) { jar xf sable.jar META-INF/jarjar/veil-neoforge-1.21.1-4.3.2.jar; jar xf create.jar META-INF/jarjar; jar xf aero.jar META-INF/jarjar }
+        jar xf sable.jar META-INF/jarjar/veil-neoforge-1.21.1-4.3.2.jar
+        jar xf create.jar META-INF/jarjar
+        jar xf aero.jar META-INF/jarjar
         jar xf sable.jar META-INF/jarjar/sable-companion-common-1.21.1-1.6.0.jar } finally { Pop-Location }
 } finally { Pop-Location }

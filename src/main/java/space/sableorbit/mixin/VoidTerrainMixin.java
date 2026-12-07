@@ -22,7 +22,7 @@ abstract class VoidTerrainMixin {
     @Redirect(method="scheduleChunkLoad",at=@At(value="INVOKE",target="Lnet/minecraft/server/level/ChunkMap;readChunk(Lnet/minecraft/world/level/ChunkPos;)Ljava/util/concurrent/CompletableFuture;"))
     private CompletableFuture<Optional<CompoundTag>> rememberRead(ChunkMap map,ChunkPos pos) {
         var read=readChunk(pos);
-        if(OrbitSpaces.isolated(level)) synchronized(sableorbits$missing) {
+        if(OrbitSpaces.voidSpace(level)) synchronized(sableorbits$missing) {
             if(sableorbits$missing.size()>=8192) sableorbits$missing.remove(sableorbits$missing.keySet().iterator().next());
             sableorbits$missing.put(pos.toLong(),read.handle((tag,error)->error==null && tag.isEmpty()));
         }
@@ -35,7 +35,7 @@ abstract class VoidTerrainMixin {
     @Inject(method="save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z",at=@At(value="INVOKE",
         target="Lnet/minecraft/server/level/ChunkMap;write(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/nbt/CompoundTag;)Ljava/util/concurrent/CompletableFuture;"),cancellable=true)
     private void skipPristineVoid(ChunkAccess chunk, CallbackInfoReturnable<Boolean> result,@Local CompoundTag data) {
-        if(!OrbitSpaces.isolated(level))return;
+        if(!OrbitSpaces.voidSpace(level))return;
         var missing=sableorbits$missing.remove(chunk.getPos().toLong());
         if(missing==null || !missing.getNow(false))return;
         if (dev.ryanhcode.sable.Sable.HELPER.isInPlotGrid(level,chunk.getPos().getWorldPosition())

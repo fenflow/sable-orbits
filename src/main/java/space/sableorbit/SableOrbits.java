@@ -21,6 +21,7 @@ public class SableOrbits {
         Engines.register(bus);
         Fuselages.register(bus);
         DockingPorts.register(bus);
+        SteelTethers.register(bus);
         Attitude.register(bus);
         GravityFrame.register(bus);
         LegacyCrew.register();

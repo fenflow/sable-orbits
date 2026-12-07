@@ -15,6 +15,11 @@
   "block.sableorbits.docking_port_15": "Docking Port (Size 15)",
   "block.sableorbits.docking_port_20": "Docking Port (Size 20)",
   "block.sableorbits.docking_port_io_extender": "Docking Port I/O Extender",
+  "screen.sableorbits.docking_port.unlock": "Unlock rotation",
+  "screen.sableorbits.docking_port.lock": "Lock rotation",
+  "screen.sableorbits.docking_port.swivel": "Latched · Free rotation",
+  "screen.sableorbits.docking_port.fixed": "Latched · Rotation locked",
+  "screen.sableorbits.docking_port.open": "Unlatched",
   "block.sableorbits.salvage_prop": "Salvage Prop",
   "block.sableorbits.station_trigger": "Proximity Trigger",
   "item.sableorbits.station_builder": "Station Builder Wand",
@@ -33,5 +38,10 @@
   "gui.sableorbits.fuselage.input_export": "Input + export",
   "gui.sableorbits.fuselage.export": "Export only",
   "key.sableorbits.roll_left": "Roll left in zero gravity",
-  "key.sableorbits.roll_right": "Roll right in zero gravity"
+  "key.sableorbits.roll_right": "Roll right in zero gravity",
+  "item.sableorbits.steel_tether": "Steel Tether",
+  "block.sableorbits.steel_tether_anchor": "Steel Tether Attachment Point",
+  "message.sableorbits.tether.first": "First attachment selected. Use the tether on a second attachment point.",
+  "message.sableorbits.tether.unavailable": "This tether attachment is unavailable.",
+  "message.sableorbits.tether.failed": "Could not connect this tether. It can reach up to %s blocks."
 }

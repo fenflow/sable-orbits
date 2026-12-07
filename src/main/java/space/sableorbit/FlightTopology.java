@@ -66,6 +66,7 @@ final class FlightTopology {
             bounds = PlotBounds.build(indexed);
         }
         var connected = new ArrayList<SubLevel>(wires.getOrDefault(part, Set.of()));
+        connected.addAll(SteelTethers.dependencies(part));
         var intersecting = new ArrayList<Plot>();
         bounds.intersections(part.boundingBox(), intersecting);
         // Keep Sable's traversal order, including when two roots discover a fragment together.

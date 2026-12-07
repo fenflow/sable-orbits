@@ -36,6 +36,7 @@ final class StationWorkshopDatapack {
     private static final String MANAGED = "sableorbits_workshop";
     private static final PackType TYPE = PackType.SERVER_DATA;
     private static final FileToIdConverter STRUCTURES = new FileToIdConverter("structure", ".nbt");
+    private static final FileToIdConverter ASSEMBLIES = new FileToIdConverter("station_assembly", ".nbt");
     private static final FileToIdConverter LOOT_TABLES = FileToIdConverter.json("loot_table");
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -47,6 +48,10 @@ final class StationWorkshopDatapack {
 
     static Path structurePath(Path pack, ResourceLocation id) {
         return resourcePath(pack, id, STRUCTURES);
+    }
+
+    static Path assemblyPath(Path pack, ResourceLocation id) {
+        return resourcePath(pack, id, ASSEMBLIES);
     }
 
     static Path lootPath(Path pack, ResourceLocation id) {
@@ -71,6 +76,15 @@ final class StationWorkshopDatapack {
         if (!Files.isRegularFile(path)) checkAvailable(server, LOOT_TABLES.idToFile(id), id);
         ensurePack(pack);
         writeJson(path, table);
+    }
+
+    static void saveAssembly(MinecraftServer server, ResourceLocation id, CompoundTag assembly) throws IOException {
+        var pack = root(server);
+        var path = assemblyPath(pack, id);
+        rejectSymlinks(pack, path);
+        if (!Files.isRegularFile(path)) checkAvailable(server, ASSEMBLIES.idToFile(id), id);
+        ensurePack(pack);
+        writeStructure(path, assembly);
     }
 
     static void saveStructure(MinecraftServer server, ResourceLocation id, CompoundTag data, Path legacy)
@@ -138,12 +152,21 @@ final class StationWorkshopDatapack {
     }
 
     static Optional<CompoundTag> readStructure(MinecraftServer server, ResourceLocation id) {
+        return readDraft(server, id, STRUCTURES, Long.MAX_VALUE);
+    }
+
+    static Optional<CompoundTag> readAssembly(MinecraftServer server, ResourceLocation id) {
+        return readDraft(server, id, ASSEMBLIES, 64 * 1024 * 1024L);
+    }
+
+    private static Optional<CompoundTag> readDraft(MinecraftServer server, ResourceLocation id, FileToIdConverter files,
+                                                   long byteLimit) {
         var pack = root(server);
         if (!isManaged(pack)) return Optional.empty();
         try {
-            var path = structurePath(pack, id);
+            var path = resourcePath(pack, id, files);
             rejectSymlinks(pack, path);
-            if (Files.isRegularFile(path)) return Optional.of(NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap()));
+            if (Files.isRegularFile(path)) return Optional.of(NbtIo.readCompressed(path, NbtAccounter.create(byteLimit)));
         } catch (IllegalArgumentException invalid) {
             return Optional.empty();
         } catch (IOException error) {
@@ -153,14 +176,22 @@ final class StationWorkshopDatapack {
     }
 
     static List<ResourceLocation> listStructures(MinecraftServer server) {
+        return listDrafts(server, STRUCTURES, "structure");
+    }
+
+    static List<ResourceLocation> listAssemblies(MinecraftServer server) {
+        return listDrafts(server, ASSEMBLIES, "station_assembly");
+    }
+
+    private static List<ResourceLocation> listDrafts(MinecraftServer server, FileToIdConverter files, String directory) {
         var pack = root(server);
         if (!isManaged(pack)) return List.of();
         var location = new PackLocationInfo(ID, Component.literal(NAME), PackSource.WORLD, Optional.empty());
         try (var resources = new PathPackResources(location, pack)) {
             var ids = new ArrayList<ResourceLocation>();
             for (var namespace : resources.getNamespaces(TYPE)) {
-                resources.listResources(TYPE, namespace, "structure", (file, stream) -> {
-                    if (file.getPath().endsWith(".nbt")) ids.add(STRUCTURES.fileToId(file));
+                resources.listResources(TYPE, namespace, directory, (file, stream) -> {
+                    if (file.getPath().endsWith(".nbt")) ids.add(files.fileToId(file));
                 });
             }
             return ids;

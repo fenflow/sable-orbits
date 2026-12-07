@@ -55,15 +55,18 @@ final class StationCommand {
             return fail(source, "Station events require a planet's surface or a stable orbit.");
         }
 
-        var selected = StationStructures.pick(level, body.name, kind);
-        if (selected.isEmpty()) return fail(source, "No templates for this station event around " + body.name + ".");
-        var template = selected.get();
         if (kind == StationStructures.Kind.ORBITAL) {
-            var hull = LooseStations.discover(level.getServer().overworld(), body, template);
+            var selected = StationStructures.pickOrbital(level, body.name);
+            if (selected.isEmpty()) return fail(source, "No orbital station designs for " + body.name + ".");
+            var entry = selected.get();
+            var hull = LooseStations.discover(level.getServer().overworld(), body, entry);
             if (hull == null) return fail(source, "The loose station could not be placed in orbit.");
             source.sendSuccess(() -> Component.literal("Spawned " + hull.getName() + " around " + body.name
-                + " from " + template + " (" + hull.getUniqueId() + ")."), false);
+                + " from " + entry.id() + " (" + hull.getUniqueId() + ")."), false);
         } else {
+            var selected = StationStructures.pickFalling(level, body.name);
+            if (selected.isEmpty()) return fail(source, "No falling wreck templates for " + body.name + ".");
+            var template = selected.get();
             var falling = FallingStations.strike(player, template);
             if (falling == null) return fail(source, "A meteor charm blocked the falling station.");
             if (!falling.isAddedToLevel()) return fail(source, "The falling station could not enter the world.");

@@ -80,7 +80,8 @@ final class StationBuilderScreen extends Screen {
     }
 
     static void open(StationBuilder.Open packet) {
-        if (packet.editor() >= 3) StationLootScreen.receive(packet);
+        if (packet.editor() == 4) Minecraft.getInstance().setScreen(new StationAssemblyScreen(packet));
+        else if (packet.editor() == 3) StationLootScreen.receive(packet);
         else Minecraft.getInstance().setScreen(new StationBuilderScreen(packet));
     }
 
@@ -102,7 +103,7 @@ final class StationBuilderScreen extends Screen {
         int half = panelWidth / 2 - 16;
         int row = 0;
         for (var mode : StationBuilder.Mode.values()) {
-            if (mode == StationBuilder.Mode.PLACE_DRAFT) continue;
+            if (mode == StationBuilder.Mode.PLACE_DRAFT || mode == StationBuilder.Mode.PICK_ASSEMBLY) continue;
             int x = left + 12 + (row % 2) * (half + 8);
             int y = top + 38 + (row / 2) * 22;
             button(mode.label, x, y, half, () -> {
@@ -155,6 +156,9 @@ final class StationBuilderScreen extends Screen {
         button("Leave test", x + 77, footer, 73, () -> command("leave", true));
         button("Loot tables", x + 154, footer, 79, () -> {
             data.putString("LootOp", "open"); save();
+        });
+        button("Assembly", x + 237, footer, 65, () -> {
+            data.putBoolean("OpenAssembly", true); save();
         });
         button("Close", left + panelWidth - 55, footer, 43, this::onClose);
     }
@@ -581,6 +585,7 @@ final class StationBuilderScreen extends Screen {
         private final Screen parent;
         private final List<Choice> choices;
         private final Consumer<Choice> onPick;
+        private final boolean returnToParent;
         private final List<Choice> visible = new ArrayList<>();
         private EditBox search;
         private int left;
@@ -590,10 +595,15 @@ final class StationBuilderScreen extends Screen {
         private int page;
 
         Picker(Screen parent, String title, List<Choice> choices, Consumer<Choice> onPick) {
+            this(parent, title, choices, onPick, true);
+        }
+
+        Picker(Screen parent, String title, List<Choice> choices, Consumer<Choice> onPick, boolean returnToParent) {
             super(Component.literal(title));
             this.parent = parent;
             this.choices = choices;
             this.onPick = onPick;
+            this.returnToParent = returnToParent;
         }
 
         @Override protected void init() {
@@ -621,7 +631,7 @@ final class StationBuilderScreen extends Screen {
                 var caption = font.plainSubstrByWidth(choice.title(), panelWidth - 72);
                 addRenderableWidget(Button.builder(Component.literal(caption), ignored -> {
                     onPick.accept(choice);
-                    minecraft.setScreen(parent);
+                    if (returnToParent) minecraft.setScreen(parent);
                 }).bounds(left + 32, top + 46 + visible.size() * 21, panelWidth - 42, 20)
                     .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(choice.value()))).build());
                 visible.add(choice);

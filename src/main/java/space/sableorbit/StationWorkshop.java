@@ -69,7 +69,7 @@ public final class StationWorkshop {
     private static final String RANGE_STORAGE = "sableorbits_workshop_range";
     private static final Map<ServerPlayer, Preview> previews = new WeakHashMap<>();
     private record Draft(StructureTemplate template, CompoundTag data) {}
-    private record Preview(Draft draft, StationStructures.Kind kind, SolarSystem.Body body, String name) {}
+    private record Preview(Draft draft, StationAssembly assembly, StationStructures.Kind kind, SolarSystem.Body body, String name) {}
 
     private StationWorkshop() {}
 
@@ -89,8 +89,44 @@ public final class StationWorkshop {
             .then(test)
             .then(Commands.literal("reset").executes(ctx -> reset(ctx.getSource().getPlayerOrException())))
             .then(Commands.literal("leave").executes(ctx -> leave(ctx.getSource().getPlayerOrException())))
+            .then(assemblyCommand())
             .then(exportCommand("preview_export", true))
             .then(exportCommand("export", false));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> assemblyCommand() {
+        return Commands.literal("assembly")
+            .then(Commands.literal("edit").executes(ctx -> StationAssemblyEditor.enter(ctx.getSource().getPlayerOrException(), null))
+                .then(Commands.argument("assembly", ResourceLocationArgument.id()).executes(ctx ->
+                    StationAssemblyEditor.enter(ctx.getSource().getPlayerOrException(), ResourceLocationArgument.getId(ctx, "assembly")))))
+            .then(Commands.literal("leave").executes(ctx -> StationAssemblyEditor.leave(ctx.getSource().getPlayerOrException())))
+            .then(Commands.literal("add_selection").executes(ctx -> {
+                var player = ctx.getSource().getPlayerOrException();
+                if (!StationAssemblyEditor.editing(player)) return fail(player, "Open your edit orbit to add a new part.");
+                return captureAssemblySelection(player).map(assembly -> StationAssemblyEditor.add(player, assembly)).orElse(0);
+            }))
+            .then(Commands.literal("validate").executes(ctx -> {
+                var player = ctx.getSource().getPlayerOrException();
+                return StationAssemblyEditor.capture(player).map(assembly -> message(player, "Assembly is ready to save or test.")).orElse(0);
+            }))
+            .then(Commands.literal("save").then(Commands.argument("assembly", ResourceLocationArgument.id()).executes(ctx ->
+                saveAssembly(ctx.getSource().getPlayerOrException(), ResourceLocationArgument.getId(ctx, "assembly")))))
+            .then(Commands.literal("test").executes(ctx -> testAssembly(ctx.getSource().getPlayerOrException(), null))
+                .then(Commands.argument("assembly", ResourceLocationArgument.id()).executes(ctx ->
+                    testAssembly(ctx.getSource().getPlayerOrException(), ResourceLocationArgument.getId(ctx, "assembly")))))
+            .then(assemblyExportCommand("preview_export", true))
+            .then(assemblyExportCommand("export", false));
+    }
+
+    static Optional<StationAssembly> captureAssemblySelection(ServerPlayer player) {
+        return capture(player).map(draft -> StationAssembly.single(player.serverLevel(), draft.data(), "Selection"));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> assemblyExportCommand(String command, boolean preview) {
+        return Commands.literal(command).then(Commands.argument("assembly", ResourceLocationArgument.id())
+            .then(Commands.argument("body", StringArgumentType.word()).executes(ctx ->
+                export(ctx.getSource().getPlayerOrException(), ResourceLocationArgument.getId(ctx, "assembly"),
+                    StringArgumentType.getString(ctx, "body"), StationStructures.Kind.ORBITAL, preview, true))));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> exportCommand(String name, boolean preview) {
@@ -140,6 +176,20 @@ public final class StationWorkshop {
     static Stream<ResourceLocation> listTemplates(ServerLevel level) {
         return Stream.concat(StationWorkshopDatapack.listStructures(level.getServer()).stream(),
             level.getStructureManager().listTemplates());
+    }
+
+    static Stream<ResourceLocation> listAssemblies(ServerLevel level) {
+        return Stream.concat(StationWorkshopDatapack.listAssemblies(level.getServer()).stream(), StationAssembly.list(level).stream());
+    }
+
+    static Optional<StationAssembly> findAssembly(ServerLevel level, ResourceLocation id) {
+        try {
+            return StationWorkshopDatapack.readAssembly(level.getServer(), id).map(data -> StationAssembly.read(level, data))
+                .or(() -> StationAssembly.find(level, id));
+        } catch (RuntimeException error) {
+            LogUtils.getLogger().warn("Could not read workshop assembly {}", id, error);
+            return Optional.empty();
+        }
     }
 
     static Optional<StructureTemplate> findTemplate(ServerLevel level, ResourceLocation id) {
@@ -357,25 +407,54 @@ public final class StationWorkshop {
         }
     }
 
+    private static int saveAssembly(ServerPlayer player, ResourceLocation id) {
+        var assembly = StationAssemblyEditor.capture(player);
+        if (assembly.isEmpty()) return 0;
+        try {
+            StationWorkshopDatapack.saveAssembly(player.getServer(), id, assembly.get().save());
+            return message(player, "Saved assembly " + id + " in the workshop datapack.");
+        } catch (IllegalArgumentException invalid) {
+            return fail(player, invalid.getMessage());
+        } catch (IOException | RuntimeException error) {
+            LogUtils.getLogger().warn("Could not save workshop assembly {}", id, error);
+            return fail(player, "Could not save " + id + ". Check the server log.");
+        }
+    }
+
     static int export(ServerPlayer player, ResourceLocation id, String body, StationStructures.Kind kind, boolean preview) {
+        return export(player, id, body, kind, preview, false);
+    }
+
+    private static int export(ServerPlayer player, ResourceLocation id, String body, StationStructures.Kind kind, boolean preview,
+                              boolean assemblyExport) {
+        if (!StationBuilder.canBuild(player)) return 0;
         if (SolarSystem.body(body) == null) return fail(player, "Unknown NTM Space body " + body + ".");
-        var draft = load(player, id);
-        if (draft.isEmpty()) return 0;
+        var assembly = assemblyExport ? findAssembly(player.serverLevel(), id).orElse(null) : null;
+        if (assemblyExport && assembly == null) return fail(player, "No assembly named " + id + ".");
+        var draft = assemblyExport ? null : load(player, id).orElse(null);
+        if (!assemblyExport && draft == null) return 0;
         var project = player.getServer().getWorldPath(LevelResource.ROOT).resolve("station_workshop")
             .resolve(player.getUUID().toString()).resolve("sableorbits-stations").toAbsolutePath().normalize();
         var poolFile = project.resolve("data/sableorbits/station_events/pools.json");
         try {
             JsonElement previous = Files.isRegularFile(poolFile) ? JsonParser.parseString(Files.readString(poolFile)) : null;
             var pool = StationStructures.exportPool(previous,
-                templateId -> Files.isRegularFile(StationWorkshopDatapack.structurePath(project, templateId)), body, kind, id);
-            var lootDrafts = referencedLoot(player.serverLevel(), draft.get().data());
+                templateId -> Files.isRegularFile(StationWorkshopDatapack.structurePath(project, templateId)),
+                assemblyId -> Files.isRegularFile(StationWorkshopDatapack.assemblyPath(project, assemblyId)),
+                body, kind, id, assemblyExport);
+            var lootDrafts = new TreeMap<ResourceLocation, JsonObject>();
+            if (assembly != null) {
+                for (var part : assembly.parts()) lootDrafts.putAll(referencedLoot(player.serverLevel(), part.data()));
+            } else lootDrafts.putAll(referencedLoot(player.serverLevel(), draft.data()));
             if (preview) {
                 var entry = pool.getAsJsonObject().getAsJsonObject(body);
                 var field = kind == StationStructures.Kind.ORBITAL ? "orbital" : "falling";
                 return message(player, "Export preview for " + body + " (" + field + ") " + entry.get(field)
                     + ". Authored loot tables to include " + lootDrafts.keySet() + ".");
             }
-            StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.structurePath(project, id), draft.get().data());
+            if (assembly != null) {
+                StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.assemblyPath(project, id), assembly.save());
+            } else StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.structurePath(project, id), draft.data());
             for (var entry : lootDrafts.entrySet()) {
                 StationWorkshopDatapack.writeJson(StationWorkshopDatapack.lootPath(project, entry.getKey()), entry.getValue());
             }
@@ -423,7 +502,18 @@ public final class StationWorkshop {
         var body = active != null ? active.body() : Orbit.inOrbit(player.level())
             ? LooseStations.orbitingBody(player) : Orbit.bodyOf(player.level());
         if (body == null) return fail(player, "Start a playtest from a planet surface or stable orbit.");
-        return play(player, new Preview(draft.get(), kind, body, id == null ? "current selection" : id.toString()));
+        return play(player, new Preview(draft.get(), null, kind, body, id == null ? "current selection" : id.toString()));
+    }
+
+    private static int testAssembly(ServerPlayer player, ResourceLocation id) {
+        if (!StationBuilder.canBuild(player)) return 0;
+        var assembly = id == null ? StationAssemblyEditor.capture(player) : findAssembly(player.serverLevel(), id);
+        if (assembly.isEmpty()) return id == null ? 0 : fail(player, "No assembly named " + id + ".");
+        var active = previews.get(player);
+        var body = active == null ? StationAssemblyEditor.body(player) : active.body();
+        if (body == null) return fail(player, "Start a playtest from an edit orbit, planet, or stable orbit.");
+        return play(player, new Preview(null, assembly.get(), StationStructures.Kind.ORBITAL, body,
+            id == null ? "current assembly" : id.toString()));
     }
 
     static int reset(ServerPlayer player) {
@@ -443,6 +533,7 @@ public final class StationWorkshop {
             returnPoint.putDouble("Z", player.getZ());
             returnPoint.putFloat("Yaw", player.getYRot());
             returnPoint.putFloat("Pitch", player.getXRot());
+            returnPoint.putBoolean("Flying", player.getAbilities().flying);
         }
         ServerSubLevel hull = null;
         boolean success;
@@ -474,8 +565,10 @@ public final class StationWorkshop {
     }
 
     private static ServerSubLevel playOrbit(ServerPlayer player, Preview preview) {
-        var hull = LooseStations.spawnPreview(player.getServer().overworld(), preview.body(), preview.draft().template(),
-            "workshop " + preview.name());
+        var source = player.getServer().overworld();
+        var hull = preview.assembly() == null
+            ? LooseStations.spawnPreview(source, preview.body(), preview.draft().template(), "workshop " + preview.name())
+            : LooseStations.spawnPreview(source, preview.body(), preview.assembly(), "workshop " + preview.name());
         if (hull == null) return null;
         if (!WorkshopOrbit.rendezvous(player, hull)) {
             LooseStations.expire(hull);
@@ -542,6 +635,7 @@ public final class StationWorkshop {
         player.teleportTo(destination, arrival.x, arrival.y, arrival.z, returnPoint.getFloat("Yaw"), returnPoint.getFloat("Pitch"));
         if (player.serverLevel() != destination || player.position().distanceToSqr(arrival) >= 1)
             return fail(player, "Could not return from the playtest.");
+        if (StationAssemblyEditor.isEditor(destination)) StationAssemblyEditor.fly(player, returnPoint.getBoolean("Flying"));
         retire(player.getServer(), returnPoint.getCompound("OrbitCopy"));
         previews.remove(player);
         player.getPersistentData().remove(RETURN);
@@ -555,7 +649,7 @@ public final class StationWorkshop {
     }
 
     public static boolean isPreview(ServerLevel level) {
-        return level.dimension().equals(RANGE) || isPreviewOrbit(level);
+        return level.dimension().equals(RANGE) || isPreviewOrbit(level) || StationAssemblyEditor.isEditor(level);
     }
 
     static boolean isPreviewOrbit(ServerLevel level) {

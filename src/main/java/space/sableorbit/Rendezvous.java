@@ -93,8 +93,13 @@ final class Rendezvous {
         return RequestResult.UNAVAILABLE;
     }
     static AABB bounds(ServerSubLevel root) {
-        return bounds(Flight.group(root));
+        return bounds(spatialParts(root));
     }
+
+    static List<ServerSubLevel> spatialParts(ServerSubLevel root) {
+        return LooseStations.isDerelict(root) ? LooseStations.members(root) : Flight.group(root);
+    }
+
     private static AABB bounds(List<ServerSubLevel> parts) {
         AABB box = null;
         for (var part : parts) {
@@ -113,12 +118,12 @@ final class Rendezvous {
 
     private static boolean join(List<ServerSubLevel> guestParts, ServerSubLevel host, boolean publicVisit) {
         var hostTopology = new FlightTopology(host.getLevel());
-        var hostParts = Flight.group(host, false, hostTopology);
+        var hostParts = LooseStations.isDerelict(host) ? LooseStations.members(host) : Flight.group(host, false, hostTopology);
         var a = bounds(hostParts);
         var b = bounds(guestParts);
         if (a == null || b == null) return false;
         var obstacles = Stations.loaded(host.getLevel()).stream().filter(s -> Stations.root(s) == s && s != host)
-            .map(part -> bounds(Flight.group(part, false, hostTopology)))
+            .map(part -> bounds(LooseStations.isDerelict(part) ? LooseStations.members(part) : Flight.group(part, false, hostTopology)))
             .filter(Objects::nonNull).map(box -> box.inflate(1)).toList();
         var hostHull = HullDistance.hull(hostParts);
         var guestHull = HullDistance.hull(guestParts);
@@ -224,7 +229,8 @@ final class Rendezvous {
         FlightTopology topology() { return topology; }
 
         List<ServerSubLevel> parts(ServerSubLevel root) {
-            return groups.computeIfAbsent(root, part -> Flight.group(part, false, topology));
+            return groups.computeIfAbsent(root, part ->
+                LooseStations.isDerelict(part) ? LooseStations.members(part) : Flight.group(part, false, topology));
         }
 
         HullDistance.Hull hull(ServerSubLevel root) {

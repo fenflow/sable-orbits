@@ -156,6 +156,7 @@ final class Flight {
         var members = new HashSet<>(parts);
         var ids = parts.stream().map(ServerSubLevel::getUniqueId).toList();
         var memberIds = Set.copyOf(ids);
+        var stagedTethers = SteelTethers.linksForTransfer(origin, memberIds);
         var standing = Set.copyOf(standingBeforeAssembly);
         double standingTolerance = OrbitSpaces.isolated(origin) ? 2.1 : 0.12;
         var wireLinks = WIRES ? ShipWires.onboard(origin,members) : java.util.List.<ShipWires.Link>of();
@@ -252,6 +253,7 @@ final class Flight {
                 loaded.add(copy);
             }
             StationMachines.restore(loaded);
+            stagedTethers.stage(target);
             if (WIRES) ShipWires.write(target, wireLinks, stagedWires);
             for (var entity : replacements.values()) {
                 if (!target.addFreshEntity(entity)) throw new IllegalStateException("Entity transfer rejected");
@@ -290,6 +292,7 @@ final class Flight {
                     FlightRollback.restoreRiding(entry.getKey(), entry.getValue(), true);
             }
             if (WIRES) ShipWires.clear(target, stagedWires);
+            stagedTethers.rollback(target);
             inserted.forEach(Entity::discard);
             for (var part : parts) {
                 if (destination.getSubLevel(part.getUniqueId()) instanceof ServerSubLevel copy) {
@@ -363,7 +366,8 @@ final class Flight {
         var chunks = plot.getCompound("chunks");
         for (var key : chunks.getAllKeys()) for (var data : chunks.getCompound(key).getList("block_entities",10)) {
             var tile = (CompoundTag)data;
-            if (!Set.of("simulated:rope_connector","simulated:rope_winch").contains(tile.getString("id")) || !tile.contains("Strand")) continue;
+            if (!Set.of("simulated:rope_connector","simulated:rope_winch","sableorbits:steel_tether_anchor")
+                    .contains(tile.getString("id")) || !tile.contains("Strand")) continue;
             // Simulated stores the attachment addresses in plot space and the free rope segments in world space.
             var points = tile.getCompound("Strand").getList("points",9);
             for (var entry : points) {

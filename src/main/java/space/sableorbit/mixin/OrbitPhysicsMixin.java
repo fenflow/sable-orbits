@@ -12,6 +12,6 @@ abstract class OrbitPhysicsMixin {
         Optional.of(0f),Optional.of(new org.joml.Vector3f()),Optional.of(0d),Optional.empty(),Optional.empty(),false);
     @Inject(method="of", at=@At("HEAD"), cancellable=true)
     private static void orbit(Level level, CallbackInfoReturnable<DimensionPhysics> cir) {
-        if (OrbitSpaces.isolated(level)) cir.setReturnValue(VACUUM);
+        if (OrbitSpaces.voidSpace(level)) cir.setReturnValue(VACUUM);
     }
 }

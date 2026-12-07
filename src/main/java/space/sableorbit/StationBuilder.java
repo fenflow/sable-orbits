@@ -52,7 +52,7 @@ final class StationBuilder {
     enum Mode {
         EDIT("Edit or mark a block"), FIRST("Select first corner"), SECOND("Select second corner"),
         PROP("Convert a block or multiblock"), ITEM_PROP("Place floating-item salvage"), PILE("Place loot pile"),
-        PLACE_DRAFT("Click a face to place the draft");
+        PLACE_DRAFT("Click a face to place the draft"), PICK_ASSEMBLY("Click a block on the hull to select");
 
         final String label;
 
@@ -67,6 +67,7 @@ final class StationBuilder {
         UUID editor;
         BlockEntity editing;
         boolean editingLoot;
+        boolean editingAssembly;
         ResourceLocation draftToPlace;
 
         void enter(ServerLevel level) {
@@ -78,6 +79,7 @@ final class StationBuilder {
             editor = null;
             editing = null;
             editingLoot = false;
+            editingAssembly = false;
             draftToPlace = null;
             mode = Mode.EDIT;
         }
@@ -107,7 +109,11 @@ final class StationBuilder {
 
         @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
             if (!canBuild(player)) return InteractionResultHolder.fail(player.getItemInHand(hand));
-            if (player instanceof ServerPlayer server) open(server, session(server), null);
+            if (player instanceof ServerPlayer server) {
+                var session = session(server);
+                if (StationAssemblyEditor.editing(server)) openAssembly(server, session);
+                else open(server, session, null);
+            }
             return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide);
         }
 
@@ -130,7 +136,7 @@ final class StationBuilder {
         var pos = context.getClickedPos();
         var level = player.serverLevel();
         var next = pos.relative(context.getClickedFace());
-        if (player.isShiftKeyDown() && session.mode != Mode.PLACE_DRAFT) {
+        if (player.isShiftKeyDown() && session.mode != Mode.PLACE_DRAFT && session.mode != Mode.PICK_ASSEMBLY) {
             setMark(player, session, pos);
             return;
         }
@@ -151,6 +157,11 @@ final class StationBuilder {
                 overlay(player, session);
             }
             case PROP -> placed(player, session, pos, StationSalvage.capture(player, pos, StationSalvage.Reward.EMPTY));
+            case PICK_ASSEMBLY -> {
+                StationAssemblyEditor.pick(player, pos);
+                session.mode = Mode.EDIT;
+                openAssembly(player, session);
+            }
             case PLACE_DRAFT -> {
                 if (session.draftToPlace != null && StationWorkshop.placeDraft(player, session.draftToPlace, next) != 0) {
                     session.draftToPlace = null;
@@ -192,6 +203,7 @@ final class StationBuilder {
         session.editor = UUID.randomUUID();
         session.editing = tile;
         session.editingLoot = false;
+        session.editingAssembly = false;
         var data = new CompoundTag();
         if (tile instanceof StationTrigger.Tile trigger) {
             session.inspected = trigger.getBlockPos();
@@ -233,6 +245,7 @@ final class StationBuilder {
 
     private static void overlay(ServerPlayer player, Session session) {
         var data = new CompoundTag();
+        StationAssemblyEditor.overlay(player, data);
         if (session.mark != null) data.putLong("Mark", session.mark.asLong());
         StationWorkshop.corner(player, false).ifPresent(first -> data.putLong("First", first.asLong()));
         StationWorkshop.corner(player, true).ifPresent(second -> data.putLong("Second", second.asLong()));
@@ -247,6 +260,10 @@ final class StationBuilder {
             data.putLongArray("Targets", java.util.List.copyOf(targets));
         }
         PacketDistributor.sendToPlayer(player, new Overlay(session.dimension, data));
+    }
+
+    static void refreshOverlay(ServerPlayer player) {
+        if (player.getServer().getPlayerList().getPlayer(player.getUUID()) == player) overlay(player, session(player));
     }
 
     static void saveReward(CompoundTag data, StationSalvage.Reward reward, net.minecraft.core.HolderLookup.Provider registries) {
@@ -277,9 +294,30 @@ final class StationBuilder {
             return;
         }
         session.editor = null;
+        if (session.editingAssembly) {
+            session.editingAssembly = false;
+            if (packet.data().getString("AssemblyOp").equals("tools")) {
+                open(player, session, null);
+                return;
+            }
+            if (packet.data().getString("AssemblyOp").equals("pick")) {
+                session.mode = Mode.PICK_ASSEMBLY;
+                player.displayClientMessage(Component.literal(Mode.PICK_ASSEMBLY.label), true);
+                return;
+            }
+            StationAssemblyEditor.apply(player, packet.data());
+            if (packet.data().getString("AssemblyOp").equals("inspect")
+                    || packet.data().getString("AssemblyOp").equals("preview_pose")) overlay(player, session);
+            else openAssembly(player, session);
+            return;
+        }
         var tile = session.editing;
         session.editing = null;
         if (tile == null) {
+            if (packet.data().getBoolean("OpenAssembly")) {
+                openAssembly(player, session);
+                return;
+            }
             if (packet.data().getString("LootOp").equals("open")) {
                 openLoot(player, session, null);
                 return;
@@ -295,7 +333,8 @@ final class StationBuilder {
                 player.displayClientMessage(Component.literal(Mode.PLACE_DRAFT.label + " " + id), true);
                 return;
             }
-            for (var mode : Mode.values()) if (mode != Mode.PLACE_DRAFT && mode.name().equals(packet.data().getString("Mode"))) {
+            for (var mode : Mode.values()) if (mode != Mode.PLACE_DRAFT && mode != Mode.PICK_ASSEMBLY
+                    && mode.name().equals(packet.data().getString("Mode"))) {
                 session.draftToPlace = null;
                 session.mode = mode;
                 player.displayClientMessage(Component.literal(mode.label), true);
@@ -347,8 +386,25 @@ final class StationBuilder {
         session.editor = UUID.randomUUID();
         session.editing = container;
         session.editingLoot = true;
+        session.editingAssembly = false;
         var current = container == null ? null : StationLootContainers.table(container);
         lootEditor(player, session, current);
+    }
+
+    private static void openAssembly(ServerPlayer player, Session session) {
+        session.editor = UUID.randomUUID();
+        session.editing = null;
+        session.editingLoot = false;
+        session.editingAssembly = true;
+        var data = StationAssemblyEditor.screen(player);
+        var assemblies = new ListTag();
+        try (var ids = StationWorkshop.listAssemblies(player.serverLevel())) {
+            ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)
+                .forEach(id -> assemblies.add(StringTag.valueOf(id)));
+        }
+        data.put("Assemblies", assemblies);
+        overlay(player, session);
+        PacketDistributor.sendToPlayer(player, new Open(session.editor, 4, data));
     }
 
     private static void lootEditor(ServerPlayer player, Session session, ResourceLocation id) {

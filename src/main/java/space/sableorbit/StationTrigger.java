@@ -458,7 +458,7 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
         }
 
         private void tick(ServerLevel level) {
-            setPower(level, !draft && events.tick(level, this));
+            setPower(level, !draft && !StationAssemblyEditor.isEditor(level) && events.tick(level, this));
         }
 
         @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {

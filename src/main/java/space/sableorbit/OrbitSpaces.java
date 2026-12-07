@@ -72,8 +72,13 @@ public final class OrbitSpaces extends SavedData {
     public static boolean isolated(Level level) {
         return level.dimension().location().getNamespace().equals("sableorbits");
     }
+
+    public static boolean voidSpace(Level level) {
+        return isolated(level) || StationAssemblyEditor.isEditor(level);
+    }
+
     public static boolean unoccupied(Level level) {
-        return level instanceof ServerLevel server && isolated(server) && server.players().isEmpty();
+        return level instanceof ServerLevel server && voidSpace(server) && server.players().isEmpty();
     }
     static void restore(MinecraftServer server) {
         var store = data(server);
@@ -142,7 +147,8 @@ public final class OrbitSpaces extends SavedData {
     }
 
     static ResourceKey<Level> key(String name) {
-        return ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("sableorbits", name));
+        String namespace = name.startsWith(StationAssemblyEditor.PREFIX) ? StationAssemblyEditor.NAMESPACE : "sableorbits";
+        return ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath(namespace, name));
     }
 
     static String homeName(ServerLevel origin, UUID station) {
@@ -230,6 +236,10 @@ public final class OrbitSpaces extends SavedData {
         server.markWorldsDirty();
         if (remember) data(server).remember(name);
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
+        if (StationAssemblyEditor.isEditor(level)) {
+            var physics = dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem.get(level);
+            if (physics != null) physics.setPaused(true);
+        }
         OrbitHazards.updateVacancy(level);
         return level;
     }

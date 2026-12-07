@@ -47,6 +47,29 @@ final class StationBuilderOverlay {
             || (!client.player.getMainHandItem().is(StationBuilder.WAND.get())
                 && !client.player.getOffhandItem().is(StationBuilder.WAND.get()))) return;
         var data = state.data();
+        var assembly = data.getList("AssemblyParts", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        for (int i = 0; i < assembly.size(); i++) {
+            var part = assembly.getCompound(i);
+            var first = BlockPos.of(part.getLong("Min"));
+            var relative = BlockPos.of(part.getLong("Max")).subtract(first);
+            if (relative.getX() < 0 || relative.getY() < 0 || relative.getZ() < 0) continue;
+            boolean focused = part.getBoolean("Focus");
+            box(camera, first, new AABB(0, 0, 0, relative.getX() + 1, relative.getY() + 1, relative.getZ() + 1),
+                focused ? .25f : .55f, focused ? 1 : .68f, .82f);
+        }
+        for (long endpoint : data.getLongArray("Endpoints")) {
+            box(camera, BlockPos.of(endpoint), unitBox(), 1, .88f, .28f);
+        }
+        var ghost = data.getList("Ghost", net.minecraft.nbt.Tag.TAG_DOUBLE);
+        if (ghost.size() == 24) {
+            var points = new Vec3[8];
+            for (int i = 0; i < points.length; i++)
+                points[i] = new Vec3(ghost.getDouble(i * 3), ghost.getDouble(i * 3 + 1), ghost.getDouble(i * 3 + 2)).subtract(camera.pos);
+            WorldEffects.submit(new PoseStack(), LineRenderTypes.lines(2), 2, (matrix, lines) -> {
+                for (int i = 0; i < 8; i++) for (int axis = 1; axis <= 4; axis <<= 1)
+                    if ((i & axis) == 0) line(matrix, lines, points[i], points[i | axis], 120, 252, 177, 240);
+            });
+        }
         if (data.contains("First")) {
             var first = BlockPos.of(data.getLong("First"));
             var second = data.contains("Second") ? BlockPos.of(data.getLong("Second")) : first;

@@ -35,7 +35,7 @@ public final class FallingStations {
         if (level.random.nextInt(Math.max(1, WorldConfig.meteorStrikeChance / 20)) != 0) return;
         var player = level.players().get(level.random.nextInt(level.players().size()));
         if (player.isAlive() && !player.isSpectator()) {
-            StationStructures.pick(level, body.name, StationStructures.Kind.FALLING).ifPresent(id -> strike(player, id));
+            StationStructures.pickFalling(level, body.name).ifPresent(id -> strike(player, id));
         }
     }
 

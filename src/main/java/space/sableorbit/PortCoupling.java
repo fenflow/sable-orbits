@@ -1,22 +1,28 @@
 package space.sableorbit;
 
+import dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis;
 import dev.ryanhcode.sable.api.physics.constraint.FixedConstraintConfiguration;
-import dev.ryanhcode.sable.api.physics.constraint.FixedConstraintHandle;
+import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
+import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 
 import javax.annotation.Nullable;
+import java.util.Set;
 
-/** Pulls two mating planes together in world axes before engaging the fixed joint. */
+/** Aligns two powered mating planes before latching their centers. */
 final class PortCoupling {
     private static final double LOCK_DISTANCE = .18;
     private static final double LOCK_ANGLE = 2 * Math.sin(Math.toRadians(12) / 2);
     private static final double BREAK_CAPTURE_RANGE = 5;
+    private static final Set<ConstraintJointAxis> TRANSLATION_AXES = Set.of(
+        ConstraintJointAxis.LINEAR_X, ConstraintJointAxis.LINEAR_Y, ConstraintJointAxis.LINEAR_Z);
 
     final DockingPortTile first;
     private final DockingPortTile second;
@@ -27,9 +33,15 @@ final class PortCoupling {
     private final Quaterniond mountedRotation;
     private final Vector3d firstAnchor;
     private final Vector3d secondAnchor;
-    private FixedConstraintHandle joint;
+    private PhysicsConstraintHandle joint;
+    private boolean jointRotationLocked;
 
     PortCoupling(DockingPortTile first, ServerSubLevel firstPlot, DockingPortTile second, @Nullable ServerSubLevel secondPlot) {
+        this(first, firstPlot, second, secondPlot, null);
+    }
+
+    PortCoupling(DockingPortTile first, ServerSubLevel firstPlot, DockingPortTile second, @Nullable ServerSubLevel secondPlot,
+                 @Nullable Quaterniondc restoredRotation) {
         this.first = first;
         this.second = second;
         this.firstPlot = firstPlot;
@@ -38,11 +50,11 @@ final class PortCoupling {
         secondFacing = second.facing();
         firstAnchor = first.localCenter();
         secondAnchor = second.localCenter();
-        mountedRotation = nearestOpposingRotation();
+        mountedRotation = restoredRotation == null ? nearestOpposingRotation() : new Quaterniond(restoredRotation);
     }
 
     private Quaterniond nearestOpposingRotation() {
-        var relative = new Quaterniond(firstPlot.logicalPose().orientation()).conjugate().mul(orientation(secondPlot));
+        var relative = relativeRotation(firstPlot, secondPlot);
         var firstMount = new Quaterniond(firstFacing.getRotation());
         var secondInverse = new Quaterniond(secondFacing.getRotation()).conjugate();
         var best = new Quaterniond();
@@ -63,6 +75,10 @@ final class PortCoupling {
         return plot == null ? new Quaterniond() : plot.logicalPose().orientation();
     }
 
+    static Quaterniond relativeRotation(ServerSubLevel first, @Nullable ServerSubLevel second) {
+        return new Quaterniond(first.logicalPose().orientation()).conjugate().mul(orientation(second)).normalize();
+    }
+
     DockingPortTile other(DockingPortTile tile) { return tile == first ? second : first; }
 
     boolean valid() {
@@ -72,7 +88,14 @@ final class PortCoupling {
 
     boolean docked() { return joint != null && joint.isValid() && valid(); }
 
-    boolean canRestore() { return displacement().isFinite() && turnError().lengthSquared() <= .5 * .5; }
+    boolean rotationLocked() { return jointRotationLocked; }
+
+    private boolean wantsRotationLocked() { return first.rotationLocked() && second.rotationLocked(); }
+
+    boolean canRestore() {
+        return displacement().lengthSquared() <= .5 * .5
+            && (!wantsRotationLocked() || turnError().lengthSquared() <= .5 * .5);
+    }
 
     void maintain(ServerLevel level) {
         if (joint != null) {
@@ -90,19 +113,44 @@ final class PortCoupling {
         if (!ready(firstPlot, firstBody) || !ready(secondPlot, secondBody)) return;
         var relativeVelocity = pointVelocity(secondPlot, secondBody, secondAnchor).sub(pointVelocity(firstPlot, firstBody, firstAnchor));
         if (!(relativeVelocity.lengthSquared() <= 1) || !(spin(secondBody).sub(spin(firstBody)).lengthSquared() <= 1)) return;
-        if (lock(level)) {
-            first.savePeer(second);
-            second.savePeer(first);
-        }
+        if (lock(level)) savePeers();
     }
 
     boolean lock(ServerLevel level) {
+        return install(level, wantsRotationLocked(), mountedRotation);
+    }
+
+    boolean refreshRotation(ServerLevel level) {
+        boolean locked = wantsRotationLocked();
+        if (!docked() || locked == jointRotationLocked) return true;
+        var relative = relativeRotation(firstPlot, secondPlot);
+        if (!install(level, locked, relative)) return false;
+        mountedRotation.set(relative);
+        savePeers();
+        return true;
+    }
+
+    private boolean install(ServerLevel level, boolean rotationLocked, Quaterniondc rotation) {
         var physics = SubLevelPhysicsSystem.get(level);
         if (physics == null || !ready(firstPlot, RigidBodyHandle.of(firstPlot))
                 || secondPlot != null && !ready(secondPlot, RigidBodyHandle.of(secondPlot))) return false;
-        joint = physics.getPipeline().addConstraint(firstPlot, secondPlot,
-            new FixedConstraintConfiguration(firstAnchor, secondAnchor, mountedRotation));
-        return joint != null && joint.isValid();
+        var pipeline = physics.getPipeline();
+        PhysicsConstraintHandle replacement = rotationLocked
+            ? pipeline.addConstraint(firstPlot, secondPlot, new FixedConstraintConfiguration(firstAnchor, secondAnchor, rotation))
+            : pipeline.addConstraint(firstPlot, secondPlot, new GenericConstraintConfiguration(
+                firstAnchor, secondAnchor, new Quaterniond(), new Quaterniond(), TRANSLATION_AXES));
+        if (replacement == null || !replacement.isValid()) return false;
+        if (joint != null && joint.isValid()) joint.remove();
+        joint = replacement;
+        jointRotationLocked = rotationLocked;
+        pipeline.wakeUp(firstPlot);
+        if (secondPlot != null) pipeline.wakeUp(secondPlot);
+        return true;
+    }
+
+    void savePeers() {
+        first.savePeer(second, jointRotationLocked ? mountedRotation : null);
+        second.savePeer(first, jointRotationLocked ? new Quaterniond(mountedRotation).conjugate() : null);
     }
 
     void release() {
