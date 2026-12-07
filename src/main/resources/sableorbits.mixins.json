@@ -19,7 +19,7 @@
     "ShipThrusterMixin", "StationPropulsionMixin", "StationPropulsionSyncMixin", "StationXenonMixin", "StationXenonIntakeMixin",
     "ComputerMixin", "OrbitSolarPanelMixin",
     "PlotMixin",
-    "DockRouteMixin",
+    "DockRouteMixin", "DockingExtenderEnergyMixin",
     "DockDummyMixin","RocketMixin",
     "PortMixin",
     "OrbitPhysicsMixin", "EmptyOrbitMixin", "OrbitSpeedMixin",

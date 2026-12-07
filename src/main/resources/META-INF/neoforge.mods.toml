@@ -23,13 +23,13 @@ side="BOTH"
 [[dependencies.sableorbits]]
 modId="ntmspace"
 type="required"
-versionRange="[1.0.2]"
+versionRange="[1.0.4,)"
 ordering="AFTER"
 side="BOTH"
 [[dependencies.sableorbits]]
 modId="hbm"
 type="required"
-versionRange="[1.0.5]"
+versionRange="[1.0.7,)"
 ordering="AFTER"
 side="BOTH"
 [[dependencies.sableorbits]]
@@ -41,7 +41,7 @@ side="BOTH"
 [[dependencies.sableorbits]]
 modId="golemcore"
 type="required"
-versionRange="[1.0.5]"
+versionRange="[1.0.7,)"
 ordering="AFTER"
 side="BOTH"
 

@@ -178,13 +178,12 @@ final class DockingPortExtenderTile extends BlockEntity
 
     @Override public long getPower() { return isLoaded() ? he : 0; }
     @Override public long getProviderSpeed() { return getPower(); }
-    // A network with inbound power can supply its consumers without feeding the same power back across the dock.
-    @Override public boolean bufferedEndpoint() { return isLoaded() && (he > 0 || incomingBuffer().he > 0); }
     @Override public ConnectionPriority getPriority() { return ConnectionPriority.LOW; }
 
     @Override public long getReceiverSpeed() {
         var receiver = receiver();
-        return receiver != null ? ENERGY_CAPACITY - receiver.he : 0;
+        // Suppress network demand while this chain has delivered HE available to its local consumers.
+        return receiver == null || he > 0 || incomingBuffer().he > 0 ? 0 : ENERGY_CAPACITY - receiver.he;
     }
 
     // HBM's power network measures incoming room as getMaxPower() minus getPower().

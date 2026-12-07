@@ -2,7 +2,6 @@ package space.sableorbit.mixin;
 
 import com.ntmspace.orbit.Propulsion;
 import com.ntmspace.tileentity.station.TileEntityMachineHTR3;
-import com.ntmspace.tileentity.station.TileEntityMachineHTRF4;
 import com.ntmspace.tileentity.station.TileEntityMachineHTRNeo;
 import com.ntmspace.tileentity.station.TileEntityMachineLPW2Space;
 import com.ntmspace.tileentity.station.TileEntityXenonThruster;
@@ -23,7 +22,7 @@ import space.sableorbit.Hooks;
 import space.sableorbit.OrbitSpaces;
 import space.sableorbit.StationThrusters;
 
-@Mixin(value = {TileEntityMachineHTR3.class, TileEntityMachineHTRF4.class, TileEntityMachineHTRNeo.class,
+@Mixin(value = {TileEntityMachineHTR3.class, TileEntityMachineHTRNeo.class,
     TileEntityMachineLPW2Space.class, TileEntityXenonThruster.class}, priority = 1100, remap = false)
 abstract class StationPropulsionMixin implements StationThrusters.Alignment {
     @Shadow(remap = false) private boolean hasRegistered;

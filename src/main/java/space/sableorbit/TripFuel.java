@@ -4,7 +4,6 @@ import com.hbm.inventory.fluid.tank.FluidTankNTM;
 import com.ntmspace.fluid.trait.FT_Rocket;
 import com.ntmspace.orbit.OrbitalStation;
 import com.ntmspace.tileentity.station.TileEntityMachineHTR3;
-import com.ntmspace.tileentity.station.TileEntityMachineHTRF4;
 import com.ntmspace.tileentity.station.TileEntityMachineHTRNeo;
 import com.ntmspace.tileentity.station.TileEntityMachineLPW2Space;
 import com.ntmspace.tileentity.station.TileEntityStationPropulsionCreative;
@@ -60,12 +59,8 @@ final class TripFuel {
                 case TileEntityMachineLPW2Space thruster -> costs.tanks(thruster.tanks, mass, deltaV);
                 case TileEntityXenonThruster thruster -> {
                     int cost = costs.tanks(thruster.tanks, mass, deltaV);
-                    // Both native powerCost methods multiply as ints before widening to long.
+                    // The native powerCost multiplies as ints before widening to long.
                     costs.add(POWER, Math.max(0, cost * 5_000), thruster.getPower());
-                }
-                case TileEntityMachineHTRF4 thruster -> {
-                    int cost = costs.tanks(thruster.tanks, mass, deltaV);
-                    costs.add(POWER, Math.max(0, cost * 250_000), thruster.getPower());
                 }
                 case TileEntityMachineHTRNeo thruster -> {
                     costs.add(PLASMA, SolarSystem.getFuelCost(deltaV, mass, 250), thruster.plasmaEnergySync);
