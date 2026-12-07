@@ -42,6 +42,10 @@ final class SimulatedTetherAnchor extends SmartBlockEntity implements RopeStrand
         return tile instanceof RopeStrandHolderBlockEntity holder ? holder.getBehavior().getAttachmentPoint() : null;
     }
 
+    static Vec3 visualPoint(BlockEntity tile) {
+        return ((RopeStrandHolderBlockEntity)tile).getVisualAttachmentPoint(tile.getBlockPos(), tile.getBlockState());
+    }
+
     static boolean occupied(BlockEntity tile) {
         return tile instanceof RopeStrandHolderBlockEntity holder && holder.getBehavior().isAttached();
     }
@@ -119,4 +123,6 @@ final class SimulatedTetherAnchor extends SmartBlockEntity implements RopeStrand
     @Override public RopeStrandHolderBehavior getBehavior() { return rope; }
 
     @Override public Vec3 getAttachmentPoint(BlockPos pos, BlockState state) { return SteelTetherAnchor.point(pos, state); }
+
+    @Override public Vec3 getVisualAttachmentPoint(BlockPos pos, BlockState state) { return SteelTetherAnchor.visualPoint(pos, state); }
 }

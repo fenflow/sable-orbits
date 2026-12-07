@@ -1,4 +1,4 @@
-SteelRopeStrand and the mixed anchor handoff adapt rope code from Create: Simulated.
+SteelRopeStrand, the anchor's physics geometry, and the mixed anchor handoff adapt rope code from Create: Simulated.
 
 MIT License
 

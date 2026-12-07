@@ -2,6 +2,7 @@ package space.sableorbit;
 
 import com.mojang.serialization.MapCodec;
 import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
+import dev.ryanhcode.sable.api.block.BlockSubLevelCollisionShape;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -26,13 +27,19 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-final class SteelTetherAnchor extends BaseEntityBlock implements BlockSubLevelAssemblyListener {
+final class SteelTetherAnchor extends BaseEntityBlock implements BlockSubLevelAssemblyListener, BlockSubLevelCollisionShape {
     private static final MapCodec<SteelTetherAnchor> CODEC = simpleCodec(SteelTetherAnchor::new);
     private static final DirectionProperty FACING = BlockStateProperties.FACING;
     private static final VoxelShape[] SHAPES = {
         box(4, 8, 4, 12, 16, 12), box(4, 0, 4, 12, 8, 12),
         box(4, 4, 8, 12, 12, 16), box(4, 4, 0, 12, 12, 8),
         box(8, 4, 4, 16, 12, 12), box(0, 4, 4, 8, 12, 12)
+    };
+    // Match Simulated's thin physics plate so a rope can clear its own mount.
+    private static final VoxelShape[] PHYSICS_SHAPES = {
+        box(1, 15.75, 1, 15, 16, 15), box(1, 0, 1, 15, .25, 15),
+        box(1, 1, 15.75, 15, 15, 16), box(1, 1, 0, 15, 15, .25),
+        box(15.75, 1, 1, 16, 15, 15), box(0, 1, 1, .25, 15, 15)
     };
 
     SteelTetherAnchor() {
@@ -46,6 +53,10 @@ final class SteelTetherAnchor extends BaseEntityBlock implements BlockSubLevelAs
     }
 
     static Vec3 point(BlockPos pos, BlockState state) {
+        return pos.getCenter().add(Vec3.atLowerCornerOf(state.getValue(FACING).getNormal()).scale(-3d / 16));
+    }
+
+    static Vec3 visualPoint(BlockPos pos, BlockState state) {
         // The eye's crossbar spans pixels 6 to 8 along the facing axis.
         return pos.getCenter().add(Vec3.atLowerCornerOf(state.getValue(FACING).getNormal()).scale(-1d / 16));
     }
@@ -54,6 +65,9 @@ final class SteelTetherAnchor extends BaseEntityBlock implements BlockSubLevelAs
     @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return SHAPES[state.getValue(FACING).ordinal()];
+    }
+    @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) {
+        return PHYSICS_SHAPES[state.getValue(FACING).ordinal()];
     }
     @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
         return defaultBlockState().setValue(FACING, context.getClickedFace());

@@ -158,6 +158,12 @@ public final class SteelTethers {
         return simulatedLoaded() ? SimulatedTetherAnchor.point(tile) : null;
     }
 
+    private static Vec3 visualPoint(BlockEntity tile) {
+        return tile.getBlockState().getBlock() instanceof SteelTetherAnchor
+            ? SteelTetherAnchor.visualPoint(tile.getBlockPos(), tile.getBlockState())
+            : SimulatedTetherAnchor.visualPoint(tile);
+    }
+
     private static boolean usable(BlockEntity tile) {
         return point(tile) != null && (!simulatedLoaded() || !SimulatedTetherAnchor.occupied(tile));
     }
@@ -405,7 +411,8 @@ public final class SteelTethers {
             if (collect) {
                 var points = tether.rope.getPoints().stream().map(point -> new Vec3(point.x, point.y, point.z)).toList();
                 updates.add(new TetherSync.Strand(tether.id, points,
-                    new TetherSync.Anchor(tether.start.hull, point(first)), new TetherSync.Anchor(tether.end.hull, point(second))));
+                    new TetherSync.Anchor(tether.start.hull, visualPoint(first)),
+                    new TetherSync.Anchor(tether.end.hull, visualPoint(second))));
             }
         }
         for (var tether : expired) cut(level, tether.start.pos, true);

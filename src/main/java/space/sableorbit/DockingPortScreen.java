@@ -41,7 +41,7 @@ public final class DockingPortScreen extends AbstractContainerScreen<DockingPort
 
     @Override protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
         graphics.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xff15222b);
-        graphics.renderOutline(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xff596c77);
+        graphics.renderOutline(leftPos, topPos, imageWidth, imageHeight, 0xff596c77);
     }
 
     @Override protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
