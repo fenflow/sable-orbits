@@ -35,6 +35,7 @@ public final class OrbitSpaces extends SavedData {
     private int unloadsRemaining;
     final CompoundTag addresses = new CompoundTag();
     final CompoundTag derelictOrbits = new CompoundTag();
+    final CompoundTag hazardEpochs = new CompoundTag();
     private byte[] pinKey = new byte[0];
     byte[] pinKey() {
         if (pinKey.length == 0) {
@@ -51,6 +52,7 @@ public final class OrbitSpaces extends SavedData {
         data.pinKey = tag.getByteArray("pinKey");
         data.addresses.merge(tag.getCompound("addresses"));
         data.derelictOrbits.merge(tag.getCompound("derelictOrbits"));
+        data.hazardEpochs.merge(tag.getCompound("hazardEpochs"));
         return data;
     }
     static OrbitSpaces data(MinecraftServer server) {
@@ -60,6 +62,7 @@ public final class OrbitSpaces extends SavedData {
         tag.putByteArray("pinKey", pinKey.clone());
         tag.put("addresses",addresses.copy());
         tag.put("derelictOrbits", derelictOrbits.copy());
+        tag.put("hazardEpochs", hazardEpochs.copy());
         names.forEach(name -> tag.putBoolean(name, true));
         var savedParked = new CompoundTag();
         parked.forEach(name -> savedParked.putBoolean(name, true));
@@ -182,7 +185,7 @@ public final class OrbitSpaces extends SavedData {
         }
     }
 
-    private static boolean noPlots(ServerLevel level) {
+    static boolean noPlots(ServerLevel level) {
         var plots = SubLevelContainer.getContainer(level);
         return plots != null && plots.getAllSubLevels().isEmpty() && plots.getAllTickets().isEmpty()
             && plots.getOccupancy().isEmpty();
@@ -227,6 +230,7 @@ public final class OrbitSpaces extends SavedData {
         server.markWorldsDirty();
         if (remember) data(server).remember(name);
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
+        OrbitHazards.updateVacancy(level);
         return level;
     }
 

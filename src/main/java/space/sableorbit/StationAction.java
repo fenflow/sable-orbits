@@ -57,7 +57,7 @@ record StationAction(StationAction.Type type, CompoundTag data) {
     enum Result { DONE, WAIT, FAILED }
     enum Audience { ACTIVATOR, NEARBY, DIMENSION }
     enum Kind { TEXT, INTEGER, LONG, DECIMAL, BOOLEAN, TARGET, AUDIENCE, SOUND_ID, PARTICLE_ID,
-        BLOCK_ID, ITEM_ID, LOOT_ID, ENTITY_ID, BODY, SKY_TRAIT }
+        BLOCK_ID, ITEM_ID, LOOT_ID, ENTITY_ID, BODY, SKY_TRAIT, DESTRUCTION, DESTRUCTION_PRESET }
 
     enum Field {
         TARGET("target", "Target block", Kind.TARGET, ""),
@@ -81,6 +81,9 @@ record StationAction(StationAction.Type type, CompoundTag data) {
         CLEAR_TRAIT("clear_trait", "Trait ID to clear", Kind.TEXT, "lights"),
         LIGHTS("lights", "Lights intensity", Kind.INTEGER, "128"),
         RADIUS("radius", "Sky flash radius", Kind.DECIMAL, "1"),
+        DESTRUCTION("destruction", "Effect", Kind.DESTRUCTION, "explosion"),
+        DESTRUCTION_PRESET("destruction_preset", "Variant", Kind.DESTRUCTION_PRESET, ""),
+        BLAST_POWER("blast_power", "Blast power (1–32)", Kind.DECIMAL, "4"),
         CHANCE("chance", "Chance to skip (%)", Kind.DECIMAL, "50"),
         SKIP("skip", "Actions to skip", Kind.INTEGER, "1");
 
@@ -127,7 +130,8 @@ record StationAction(StationAction.Type type, CompoundTag data) {
         SKIP("Skip actions", Field.SKIP),
         RANDOM_SKIP("Chance to skip actions", Field.CHANCE, Field.SKIP),
         ENABLE_TRIGGER("Set another trigger enabled", Field.TARGET, Field.ENABLED),
-        SKY_TRAIT("NTM Space sky trait", Field.BODY, Field.TRAIT, Field.CLEAR_TRAIT, Field.LIGHTS, Field.TARGET, Field.RADIUS);
+        SKY_TRAIT("NTM Space sky trait", Field.BODY, Field.TRAIT, Field.CLEAR_TRAIT, Field.LIGHTS, Field.TARGET, Field.RADIUS),
+        DESTRUCTIVE("Destructive event", Field.DESTRUCTION, Field.DESTRUCTION_PRESET, Field.BLAST_POWER, Field.TARGET);
 
         private final String label;
         private final List<Field> fields;
@@ -226,6 +230,7 @@ record StationAction(StationAction.Type type, CompoundTag data) {
             case DROP_ITEM -> dropItem(context, dropPoint(context.level, hull, pos));
             case LOOT -> dropLoot(context, dropPoint(context.level, hull, pos));
             case SPAWN -> spawn(context.level, dropPoint(context.level, hull, pos));
+            case DESTRUCTIVE -> destroy(context.level, pos, worldPoint(hull, Vec3.atCenterOf(pos)));
             case DELAY -> context.elapsed >= ticks() ? Result.DONE : Result.WAIT;
             case SKIP, RANDOM_SKIP -> Result.DONE;
             case ENABLE_TRIGGER -> {
@@ -235,6 +240,32 @@ record StationAction(StationAction.Type type, CompoundTag data) {
             case SKY_TRAIT -> skyTrait(context, hull instanceof ServerSubLevel serverHull ? serverHull : null,
                 worldPoint(hull, Vec3.atCenterOf(pos)));
         };
+    }
+
+    StationDestruction.Kind destructionKind() {
+        return StationDestruction.Kind.byId(text(Field.DESTRUCTION));
+    }
+
+    String destructionPreset() {
+        return text(Field.DESTRUCTION_PRESET);
+    }
+
+    boolean validDestruction() {
+        var kind = destructionKind();
+        return kind != null && StationDestruction.valid(kind, destructionPreset());
+    }
+
+    private Result destroy(ServerLevel level, BlockPos local, Vec3 point) {
+        if (!validDestruction() || (OrbitHazards.manages(level) && level.players().isEmpty())) return Result.FAILED;
+        var world = BlockPos.containing(point);
+        if (level.isOutsideBuildHeight(world) || !level.getWorldBorder().isWithinBounds(world)) return Result.FAILED;
+        if (!level.hasChunkAt(world)) return Result.WAIT;
+        if (!Protection.mayAlter(level, local, Protection.Source.NONE, Protection.Cause.EXPLOSION)
+                || (!world.equals(local) && !Protection.mayAlter(level, world, Protection.Source.NONE, Protection.Cause.EXPLOSION))) {
+            return Result.FAILED;
+        }
+        return success(StationDestruction.fire(level, point, local, destructionKind(), destructionPreset(),
+            (float)decimal(Field.BLAST_POWER, 1, 32)));
     }
 
     private Result message(Context context, Vec3 point) {

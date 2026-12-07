@@ -108,7 +108,11 @@ final class Console extends ConsoleInventory {
         directory.putInt("tab", tab);
         directory.putString("body", station.orbiting.name);
         var known = new TreeMap<UUID, ServerSubLevel>();
-        for (var contact : Rendezvous.stations(pilot.getServer())) known.put(contact.getUniqueId(), contact);
+        for (var contact : Rendezvous.stations(pilot.getServer())) {
+            if (contact.getLevel() == pilot.serverLevel() || !StationWorkshop.isPreviewOrbit(contact.getLevel())) {
+                known.put(contact.getUniqueId(), contact);
+            }
+        }
         var ownGroup = directoryHost(root, known);
         var checks = new Rendezvous.DistanceChecks(root.getLevel());
         var rows = new ListTag();

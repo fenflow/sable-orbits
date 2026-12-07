@@ -165,7 +165,7 @@ final class StationLootScreen extends Screen {
             poolEditor(x, y + 23, right);
         }
         int saveSize = container ? 55 : 65;
-        button("Save draft", x, footer, saveSize, () -> request("save")).active = !pools.isEmpty();
+        button("Save table", x, footer, saveSize, () -> request("save")).active = !pools.isEmpty();
         int next = x + saveSize + 4;
         if (container) {
             button("Assign table", next, footer, 77, () -> request("assign"));

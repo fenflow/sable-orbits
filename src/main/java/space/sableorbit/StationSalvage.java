@@ -33,8 +33,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
@@ -59,6 +61,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -79,8 +82,10 @@ final class StationSalvage {
     static final int MAX_REWARD_STACKS = 54;
     private static final int MAX_GROUP_CELLS = 4096;
     private static final int MAX_SHAPE_BOXES = 64;
+    private static final int MAX_PILE_COMPANIONS = 2;
     private static final VoxelShape ITEM_SHAPE = Block.box(2, 0, 2, 14, 4, 14);
     private static final VoxelShape ITEM_OUTLINE = Block.box(2, 0, 2, 14, 10, 14);
+    private static final VoxelShape PILE_OUTLINE = Block.box(1, 0, 1, 15, 3, 15);
     private static final VoxelShape LOWER_HALF = Block.box(0, 0, 0, 16, 8, 16);
     private static final VoxelShape UPPER_HALF = Block.box(0, 8, 0, 16, 16, 16);
     private static final int STAGING_FLAGS = Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_INVISIBLE
@@ -102,6 +107,7 @@ final class StationSalvage {
         Reward {
             stacks = stacks.stream().filter(stack -> !stack.isEmpty()).limit(MAX_REWARD_STACKS)
                 .map(ItemStack::copy).toList();
+            if (lootTable != null && lootTable.getPath().isEmpty()) lootTable = null;
         }
 
         CompoundTag encode(HolderLookup.Provider registries) {
@@ -136,7 +142,7 @@ final class StationSalvage {
                 var params = new LootParams.Builder(level).withParameter(LootContextParams.ORIGIN, origin)
                     .withParameter(LootContextParams.THIS_ENTITY, player).withLuck(player.getLuck())
                     .create(LootContextParamSets.CHEST);
-                var table = StationLootTables.resolve(level, lootTable, StationWorkshop.isPreview(level, pos));
+                var table = StationLootTables.resolve(level, lootTable, StationWorkshop.isPreview(level));
                 result.addAll(table.getRandomItems(params));
             }
             return result;
@@ -239,7 +245,8 @@ final class StationSalvage {
     }
 
     @Nullable static Component placePile(ServerPlayer builder, BlockPos destination, ItemStack display, Reward reward) {
-        return placeDisplay(builder, destination, display, reward, lootPile());
+        var icon = display.isEmpty() ? new ItemStack(Items.IRON_NUGGET) : display;
+        return placeDisplay(builder, destination, icon, reward, lootPile());
     }
 
     @Nullable static Component captureItem(ServerPlayer builder, BlockPos destination, ItemStack display, Reward reward) {
@@ -252,14 +259,16 @@ final class StationSalvage {
                 || !level.getFluidState(destination).isEmpty()) return Component.translatable("sableorbits.salvage.occupied");
         if (display.isEmpty()) return Component.translatable("sableorbits.salvage.empty_display");
         var snapshot = BlockSnapshot.create(level.dimension(), level, destination, STAGING_FLAGS);
-        if (!level.setBlock(destination, SalvageBlock.state(block, CollisionProfile.ITEM), STAGING_FLAGS)) {
+        boolean pile = block == lootPile();
+        if (!level.setBlock(destination, SalvageBlock.state(block, pile ? CollisionProfile.EMPTY : CollisionProfile.ITEM), STAGING_FLAGS)) {
             return Component.translatable("sableorbits.salvage.denied");
         }
         if (EventHooks.onBlockPlace(builder, snapshot, Direction.UP) || !(level.getBlockEntity(destination) instanceof Tile tile)) {
             RocketPlacement.restore(List.of(snapshot));
             return Component.translatable("sableorbits.salvage.denied");
         }
-        tile.init(null, ITEM_OUTLINE, ITEM_SHAPE, null, BlockPos.ZERO, List.of(), reward, display);
+        tile.init(null, pile ? PILE_OUTLINE : ITEM_OUTLINE, pile ? Shapes.empty() : ITEM_SHAPE,
+            null, BlockPos.ZERO, List.of(), reward, display);
         notifyPlaced(level, List.of(snapshot));
         return null;
     }
@@ -292,8 +301,14 @@ final class StationSalvage {
                                       Map<BlockPos, CompoundTag> tiles, List<String> errors) {
         if (!tag.getString("id").equals("sableorbits:station_salvage")) return;
         if (tag.contains("lootTable", Tag.TAG_STRING)) {
-            var id = ResourceLocation.tryParse(tag.getString("lootTable"));
-            if (id == null || !hasLootTable(level, id)) errors.add("Salvage at " + relative.toShortString() + " has a missing loot table: " + tag.getString("lootTable"));
+            var savedId = tag.getString("lootTable");
+            var id = ResourceLocation.tryParse(savedId);
+            if (savedId.isBlank() || (id != null && id.getPath().isEmpty())) {
+                // Older versions saved an empty editor field as "minecraft:".
+                tag.remove("lootTable");
+            } else if (id == null || !hasLootTable(level, id)) {
+                errors.add("Salvage at " + relative.toShortString() + " has a missing loot table: " + savedId);
+            }
         }
         if (!tag.hasUUID("group")) return;
         var group = tag.getUUID("group");
@@ -445,15 +460,19 @@ final class StationSalvage {
         }
 
         @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+            if (state.is(lootPile())) return PILE_OUTLINE;
             return level.getBlockEntity(pos) instanceof Tile tile ? tile.shape(state, false) : state.getValue(COLLISION).shape;
         }
 
         @Override protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+            if (state.is(lootPile())) return Shapes.empty();
             return level.getBlockEntity(pos) instanceof Tile tile ? tile.shape(state, true) : state.getValue(COLLISION).shape;
         }
 
         // Sable's rigid-body cache only has a block state. Vanilla picking and living collisions use the exact tile shape.
-        @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) { return state.getValue(COLLISION).shape; }
+        @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) {
+            return state.is(lootPile()) ? Shapes.empty() : state.getValue(COLLISION).shape;
+        }
 
         @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
             if (!state.is(lootPile()) || player.isSpectator()) return InteractionResult.PASS;
@@ -477,7 +496,7 @@ final class StationSalvage {
                     || !server.getGameRules().getBoolean(GameRules.RULE_DOBLOCKDROPS)) return;
             var master = tile.master(server);
             if (master == null) return;
-            master.pay(server, player, pos, false);
+            for (var stack : master.claim(server, player, pos)) Block.popResource(server, pos, stack);
             if (master.group != null) master.dismantle(server);
         }
 
@@ -498,6 +517,7 @@ final class StationSalvage {
         @Nullable private BlockState visual;
         private ItemStack display = ItemStack.EMPTY;
         private Reward reward = Reward.EMPTY;
+        private List<ItemStack> pileCompanions = List.of();
         private VoxelShape outline = Shapes.block();
         private VoxelShape collision = Shapes.block();
         @Nullable private BlockState shapeState;
@@ -524,19 +544,26 @@ final class StationSalvage {
             this.masterOffset = masterOffset;
             this.otherOffsets = otherOffsets;
             memberOffsets = Set.copyOf(otherOffsets);
-            this.reward = reward;
             this.display = displayOnly(display);
+            setReward(reward);
             setChanged();
         }
 
         Reward reward() { return new Reward(reward.stacks(), reward.lootTable()); }
         ItemStack display() { return display.copy(); }
+        List<ItemStack> pileCompanions() { return pileCompanions; }
         boolean spent() { return spent; }
 
         void configure(Reward reward, ItemStack display) {
-            this.reward = reward;
+            setReward(reward);
             if (visual == null && !display.isEmpty()) this.display = displayOnly(display);
             changed();
+        }
+
+        private void setReward(Reward reward) {
+            this.reward = reward;
+            pileCompanions = getBlockState().is(lootPile()) ? reward.stacks().stream().limit(MAX_PILE_COMPANIONS)
+                .map(Tile::displayOnly).toList() : List.of();
         }
 
         private static ItemStack displayOnly(ItemStack stack) {
@@ -652,23 +679,22 @@ final class StationSalvage {
 
         private void open(ServerLevel level, Player player) {
             if (spent) return;
-            pay(level, player, worldPosition, true);
+            var items = claim(level, player, worldPosition);
+            var point = Vec3.atBottomCenterOf(worldPosition).add(0, .125, 0);
+            for (var stack : items) {
+                var drop = new ItemEntity(level, point.x, point.y, point.z, stack);
+                drop.setDefaultPickUpDelay();
+                level.addFreshEntity(drop);
+            }
             level.removeBlock(worldPosition, false);
         }
 
-        private void pay(ServerLevel level, Player player, BlockPos pos, boolean offerToPlayer) {
-            if (spent) return;
+        private List<ItemStack> claim(ServerLevel level, Player player, BlockPos pos) {
+            if (spent) return List.of();
             var stacks = reward.roll(level, pos, player);
             spent = true;
             if (!isRemoved()) changed();
-            for (var stack : stacks) {
-                if (offerToPlayer) {
-                    player.addItem(stack);
-                    if (!stack.isEmpty()) player.drop(stack, false);
-                } else {
-                    Block.popResource(level, pos, stack);
-                }
-            }
+            return stacks;
         }
 
         private void changed() {
@@ -700,7 +726,7 @@ final class StationSalvage {
         @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
             super.loadAdditional(tag, registries);
             readVisual(tag, registries);
-            reward = Reward.decode(tag, registries);
+            setReward(Reward.decode(tag, registries));
             group = tag.hasUUID("group") ? tag.getUUID("group") : null;
             masterOffset = BlockPos.of(tag.getLong("masterOffset"));
             readOtherOffsets(tag);
@@ -719,8 +745,13 @@ final class StationSalvage {
             visual = capturedVisual(registries, tag);
             if (visual != null && visual.getBlock() instanceof SalvageBlock) visual = null;
             display = displayOnly(ItemStack.parseOptional(registries, tag.getCompound("display")));
-            outline = visual == null && !display.isEmpty() ? ITEM_OUTLINE : decodeShape(tag, "outline", Shapes.block());
-            collision = decodeShape(tag, "collision", Shapes.block());
+            if (getBlockState().is(lootPile())) {
+                outline = PILE_OUTLINE;
+                collision = Shapes.empty();
+            } else {
+                outline = visual == null && !display.isEmpty() ? ITEM_OUTLINE : decodeShape(tag, "outline", Shapes.block());
+                collision = decodeShape(tag, "collision", Shapes.block());
+            }
             spent = tag.getBoolean("spent");
             shapeState = null;
         }
@@ -728,6 +759,8 @@ final class StationSalvage {
         @Override public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
             var tag = new CompoundTag();
             writeVisual(tag, registries);
+            // Sync just the visible sample of the fixed rewards with the block renderer.
+            new Reward(pileCompanions, null).write(tag, registries);
             if (!otherOffsets.isEmpty()) tag.putLongArray("otherOffsets", otherOffsets.stream().mapToLong(BlockPos::asLong).toArray());
             return tag;
         }

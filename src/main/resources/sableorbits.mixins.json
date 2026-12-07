@@ -6,7 +6,7 @@
     "MapSkyAccess", "MapCelestialsAccess", "RendezvousSkyMixin", "EvaInputMixin", "EvaSwimModelMixin", "EquipmentKeyMixin", "EquipmentOptionsMixin",
     "ParticleMotionMixin","ParticleDriftMixin","ParticleEmitterMixin", "StationExhaustMixin", "DeckCollisionMixin", "InterpolatorAccess", "EvaPositionMixin", "EvaSendMixin", "StaffLocksMixin", "OrbitCloudMixin", "OrbitHorizonMixin","BerthRenderMixin","DockPickMixin","DockDebugMixin", "TriggerDisguiseBreakingMixin"],
   "mixins": [
-    "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess", "WorkshopVanillaLootMixin", "WorkshopCrateLootMixin", "TriggerDisguiseHardnessMixin",
+    "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess", "WorkshopVanillaLootMixin", "WorkshopCrateLootMixin", "WorkshopNukeShockMixin", "TriggerDisguiseHardnessMixin", "StationSightMixin",
     "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "AttitudeMovementMixin",
     "BodyGeometryMixin", "BodyCollisionMixin", "DeckTravelMixin", "DeckMoveControlMixin", "DeckNavigationMixin", "DeckPathBoundsMixin", "DeckBoatMixin", "SeatDismountMixin",
     "OrbitEntityMixin", "ServerAccess", "OrbitLevelLookupMixin", "ParkingUnloadsMixin", "VoidTerrainMixin", "StationAddressMixin", "EvaFrictionMixin", "EvaPlayerMixin", "EvaPacketMixin",

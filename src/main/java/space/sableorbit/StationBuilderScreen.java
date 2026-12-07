@@ -123,7 +123,7 @@ final class StationBuilderScreen extends Screen {
             data.putString("PlaceTemplate", id.toString());
             save();
         }).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-            "Click the face beside the first empty cell. Both selection corners will be set.")));
+            "Click beside the first corner. Blocks and fluids inside the draft bounds will be replaced.")));
         int buttonWidth = (panelWidth - 36) / 4;
         y += 36;
         button("Validate", x, y, buttonWidth, () -> command("validate", true));
@@ -215,7 +215,8 @@ final class StationBuilderScreen extends Screen {
         }).active = radii.size() > 1;
         int right = left + panelWidth - 12;
         button("Disguise…", right - 72, y, 72, this::chooseDisguise)
-            .setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(disguiseName(data.getCompound("Disguise")))));
+            .setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(data.getBoolean("InvisibleOnStructures")
+                ? "Invisible on structures" : disguiseName(data.getCompound("Disguise")))));
         y += 24;
         label("Radius", x, y + 5);
         input(Integer.toString(rule.radius()), x + 36, y, 32, 2,
@@ -295,6 +296,7 @@ final class StationBuilderScreen extends Screen {
     private void chooseDisguise() {
         var choices = new ArrayList<Choice>();
         choices.add(new Choice("Show the trigger block", "clear"));
+        choices.add(new Choice("Invisible on structures", "invisible"));
         if (data.contains("MarkedDisguise", Tag.TAG_COMPOUND)) {
             choices.add(new Choice("Use marked " + disguiseName(data.getCompound("MarkedDisguise")), "marked"));
         }
@@ -305,8 +307,9 @@ final class StationBuilderScreen extends Screen {
             }
         });
         choose("Choose disguise", choices, choice -> {
+            data.putBoolean("InvisibleOnStructures", choice.value().equals("invisible"));
             switch (choice.value()) {
-                case "clear" -> data.remove("Disguise");
+                case "clear", "invisible" -> data.remove("Disguise");
                 case "marked" -> data.put("Disguise", data.getCompound("MarkedDisguise").copy());
                 default -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse(choice.value())).ifPresent(block ->
                     data.put("Disguise", NbtUtils.writeBlockState(block.defaultBlockState())));
@@ -327,12 +330,20 @@ final class StationBuilderScreen extends Screen {
         label(action.type().label(), x, y + 3);
         y += 16;
         var fields = action.type().fields();
+        var effect = action.type() == StationAction.Type.DESTRUCTIVE ? action.destructionKind() : null;
+        var presets = effect == null ? List.<StationDestruction.Preset>of() : StationDestruction.presets(effect);
         if (action.type() == StationAction.Type.SKY_TRAIT) {
             var trait = action.data().getString("trait");
             fields = fields.stream().filter(field -> switch (field) {
                 case CLEAR_TRAIT -> trait.equals("clear");
                 case LIGHTS -> trait.equals("lights");
                 case TARGET, RADIUS -> trait.equals("nuke");
+                default -> true;
+            }).toList();
+        } else if (action.type() == StationAction.Type.DESTRUCTIVE) {
+            fields = fields.stream().filter(field -> switch (field) {
+                case DESTRUCTION_PRESET -> !presets.isEmpty();
+                case BLAST_POWER -> effect == StationDestruction.Kind.EXPLOSION;
                 default -> true;
             }).toList();
         }
@@ -357,6 +368,26 @@ final class StationBuilderScreen extends Screen {
                 case BOOLEAN -> button(values.getBoolean(key) ? "Yes" : "No", x, y, 66, () -> {
                     values.putBoolean(key, !values.getBoolean(key)); init();
                 });
+                case DESTRUCTION -> {
+                    var choices = new ArrayList<Choice>();
+                    for (var option : StationDestruction.Kind.values()) choices.add(new Choice(option.label(), option.id()));
+                    choiceButton(field.label(), effect == null ? "Choose effect" : effect.label(), choices, x, y, size, choice -> {
+                        values.putString(key, choice.value());
+                        var options = StationDestruction.presets(StationDestruction.Kind.byId(choice.value()));
+                        var presetKey = StationAction.Field.DESTRUCTION_PRESET.key();
+                        if (options.isEmpty()) values.remove(presetKey);
+                        else if (options.stream().noneMatch(option -> option.id().equals(action.destructionPreset()))) {
+                            values.putString(presetKey, options.getFirst().id());
+                        }
+                    });
+                }
+                case DESTRUCTION_PRESET -> {
+                    var choices = presets.stream().map(preset -> new Choice(preset.label(), preset.id())).toList();
+                    var selectedPreset = choices.stream().filter(choice -> choice.value().equals(action.destructionPreset()))
+                        .findFirst().map(Choice::title).orElse("Choose variant");
+                    choiceButton(field.label(), selectedPreset, choices, x, y, size,
+                        choice -> values.putString(key, choice.value()));
+                }
                 case ITEM_ID, BLOCK_ID, SOUND_ID, PARTICLE_ID, ENTITY_ID, SKY_TRAIT, AUDIENCE, BODY, LOOT_ID -> {
                     var raw = fieldValue(values, key);
                     input(raw, x, y, size - 56, 128, value -> values.putString(key, value));
@@ -375,6 +406,11 @@ final class StationBuilderScreen extends Screen {
             label((fieldPage + 1) + " / " + pages, x + 31, footer - 17);
             button("›", x + 68, footer - 23, 24, () -> { fieldPage++; init(); }).active = fieldPage + 1 < pages;
         }
+    }
+
+    private void choiceButton(String title, String current, List<Choice> choices, int x, int y, int width, Consumer<Choice> onPick) {
+        button(font.plainSubstrByWidth(current, width - 10), x, y, width, () -> choose(title, choices, onPick))
+            .setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(current)));
     }
 
     private static String fieldValue(CompoundTag values, String key) {
@@ -480,9 +516,12 @@ final class StationBuilderScreen extends Screen {
         if (packet.editor() == 2 && minecraft.level != null) {
             var registries = minecraft.level.registryAccess();
             var table = data.getString("Loot").strip();
-            var loot = ResourceLocation.tryParse(table);
-            if (!table.isEmpty() && loot == null) { notice("Enter a valid loot table ID."); return; }
-            StationBuilder.saveReward(data, new StationSalvage.Reward(reward, table.isEmpty() ? null : loot), registries);
+            var loot = table.isEmpty() ? null : ResourceLocation.tryParse(table);
+            if (!table.isEmpty() && (loot == null || loot.getPath().isEmpty())) {
+                notice("Enter a valid loot table ID.");
+                return;
+            }
+            StationBuilder.saveReward(data, new StationSalvage.Reward(reward, loot), registries);
             if (!display.isEmpty()) data.put("Display", display.save(registries));
         }
         var settings = data.copy();

@@ -77,9 +77,9 @@ final class StationTriggerEvents {
         return result;
     }
 
-    private static boolean sees(ServerLevel level, BlockPos pos, ServerPlayer player, Vec3 center) {
-        var hit = level.clip(new ClipContext(player.getEyePosition(), center, ClipContext.Block.COLLIDER,
-            ClipContext.Fluid.NONE, player));
+    static boolean sees(ServerLevel level, BlockPos pos, ServerPlayer player, Vec3 center) {
+        var hit = level.clip(new ClipContext(player.getEyePosition(), center, ClipContext.Block.VISUAL,
+            ClipContext.Fluid.NONE, new StationSight(player)));
         return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(pos);
     }
 
@@ -218,7 +218,7 @@ final class StationTriggerEvents {
             var pos = tile.getBlockPos();
             return action.execute(new StationAction.Context(level, pos, player, rule.radius(),
                 (int)Math.clamp(now - stepStarted, 0, Integer.MAX_VALUE), ticks -> output(level, tile, now, ticks),
-                (target, value) -> StationTrigger.enable(level, target, value), StationWorkshop.isPreview(level, pos)));
+                (target, value) -> StationTrigger.enable(level, target, value), StationWorkshop.isPreview(level)));
         }
 
         private void output(ServerLevel level, StationTrigger.Tile tile, long now, int duration) {

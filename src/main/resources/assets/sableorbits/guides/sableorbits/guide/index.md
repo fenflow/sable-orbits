@@ -10,6 +10,7 @@ navigation:
 - [Sable Orbits](sable-orbits/index.md) covers assembling a ship, reaching orbit, operating station computers, docking, and returning to a surface.
 - [NTM Space](space/index.md) covers conventional rockets, destinations, drives, and life support.
 - [HBM Continuum](hbm/index.md) covers industry, power, materials, and logistics that support a space program.
+- [Station Workshop](station-workshop/index.md) covers building and testing wrecks, setting up triggers and loot, and exporting templates.
 
 Hover a documented item and hold **G** in GuideME or **Alt** in Oracle Index, using the default controls. Press **H** to browse Oracle Index and select **Sable Orbits**. To open this guide directly in GuideME, use `/guidemec sableorbits:guide open`.
 

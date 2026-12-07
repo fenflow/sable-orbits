@@ -1,21 +1,18 @@
 package space.sableorbit;
 
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.hbm.blocks.bomb.NukeCustom;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.logging.LogUtils;
 import com.ntmspace.orbit.Orbit;
 import com.ntmspace.world.SolarSystem;
 import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,7 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.WeakHashMap;
-import net.minecraft.SharedConstants;
+import java.util.stream.Stream;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
@@ -34,7 +31,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -43,7 +39,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.packs.PackType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
@@ -60,10 +55,9 @@ import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
-import org.joml.Vector3d;
 import space.sableorbit.mixin.TemplatePaletteAccess;
 
-final class StationWorkshop {
+public final class StationWorkshop {
     static final String ORBIT_PREFIX = "station_workshop_";
     private static final String SELECTION = "sableorbits_workshop_selection";
     private static final String RETURN = "sableorbits_workshop_return";
@@ -73,10 +67,11 @@ final class StationWorkshop {
         ResourceLocation.fromNamespaceAndPath("sableorbits_workshop", "falling_range"));
     private static final SavedData.Factory<RangeCells> RANGE_CELLS = new SavedData.Factory<>(RangeCells::new, RangeCells::load);
     private static final String RANGE_STORAGE = "sableorbits_workshop_range";
-    private static final Map<ServerPlayer, Playtest> previews = new WeakHashMap<>();
+    private static final Map<ServerPlayer, Preview> previews = new WeakHashMap<>();
     private record Draft(StructureTemplate template, CompoundTag data) {}
     private record Preview(Draft draft, StationStructures.Kind kind, SolarSystem.Body body, String name) {}
-    private record Playtest(Preview preview, ServerSubLevel hull) {}
+
+    private StationWorkshop() {}
 
     static LiteralArgumentBuilder<CommandSourceStack> command() {
         var test = Commands.literal("test");
@@ -142,9 +137,20 @@ final class StationWorkshop {
         return draft.isPresent() ? message(player, "Selection is ready to save or test.") : 0;
     }
 
+    static Stream<ResourceLocation> listTemplates(ServerLevel level) {
+        return Stream.concat(StationWorkshopDatapack.listStructures(level.getServer()).stream(),
+            level.getStructureManager().listTemplates());
+    }
+
+    static Optional<StructureTemplate> findTemplate(ServerLevel level, ResourceLocation id) {
+        var manager = level.getStructureManager();
+        return StationWorkshopDatapack.readStructure(level.getServer(), id)
+            .map(manager::readStructure).or(() -> manager.get(id));
+    }
+
     static int placeDraft(ServerPlayer player, ResourceLocation id, BlockPos origin) {
         if (!StationBuilder.canBuild(player)) return 0;
-        var template = player.serverLevel().getStructureManager().get(id);
+        var template = findTemplate(player.serverLevel(), id);
         if (template.isEmpty()) return fail(player, "No structure named " + id + ".");
         return placeDraft(player, id, template.get(), origin);
     }
@@ -298,6 +304,16 @@ final class StationWorkshop {
                     errors.add("Choose an available loot table for " + action.type().label() + ".");
                 }
             }
+            case DESTRUCTIVE -> {
+                if (!action.validDestruction()) {
+                    errors.add("Choose an available effect and variant for the destructive event.");
+                } else if (StationDestruction.needsConfiguredNuke(action.destructionKind(), action.destructionPreset())) {
+                    var cell = blocks.get(target);
+                    if (cell == null || !(cell.state().getBlock() instanceof NukeCustom)) {
+                        errors.add("Mark a Custom Nuke block for the configured Custom Nuke variant.");
+                    }
+                }
+            }
             default -> { }
         }
     }
@@ -306,14 +322,16 @@ final class StationWorkshop {
         for (int index = 0; index < palette.size(); index++) {
             var entry = palette.getCompound(index);
             if (entry.getString("Name").equals("sableorbits:station_trigger") && entry.contains("Properties", Tag.TAG_COMPOUND)) {
-                entry.getCompound("Properties").putString("powered", "false");
+                var properties = entry.getCompound("Properties");
+                properties.putString("powered", "false");
+                StationTrigger.publishVisibility(properties);
             }
         }
     }
 
     private static Optional<Draft> load(ServerPlayer player, ResourceLocation id) {
         var manager = player.serverLevel().getStructureManager();
-        var template = manager.get(id);
+        var template = findTemplate(player.serverLevel(), id);
         if (template.isEmpty()) {
             fail(player, "No structure named " + id + ".");
             return Optional.empty();
@@ -327,13 +345,12 @@ final class StationWorkshop {
         if (draft.isEmpty()) return 0;
         var manager = player.serverLevel().getStructureManager();
         try {
-            var path = manager.createAndValidatePathToGeneratedStructure(id, ".nbt");
-            if (!Files.isRegularFile(path) && manager.get(id).isPresent()) {
-                return fail(player, id + " belongs to a datapack. Choose an unused ID for your draft.");
-            }
-            writeFile(path, temp -> NbtIo.writeCompressed(draft.get().data(), temp));
+            var legacy = manager.createAndValidatePathToGeneratedStructure(id, ".nbt");
+            StationWorkshopDatapack.saveStructure(player.getServer(), id, draft.get().data(), legacy);
             manager.remove(id);
-            return message(player, "Saved draft " + id + ".");
+            return message(player, "Saved draft " + id + " in the world datapack. Run /reload to apply changes in game.");
+        } catch (IllegalArgumentException invalid) {
+            return fail(player, invalid.getMessage());
         } catch (IOException | RuntimeException error) {
             LogUtils.getLogger().warn("Could not save workshop structure {}", id, error);
             return fail(player, "Could not save " + id + ". Check the server log.");
@@ -350,7 +367,7 @@ final class StationWorkshop {
         try {
             JsonElement previous = Files.isRegularFile(poolFile) ? JsonParser.parseString(Files.readString(poolFile)) : null;
             var pool = StationStructures.exportPool(previous,
-                templateId -> Files.isRegularFile(structurePath(project, templateId)), body, kind, id);
+                templateId -> Files.isRegularFile(StationWorkshopDatapack.structurePath(project, templateId)), body, kind, id);
             var lootDrafts = referencedLoot(player.serverLevel(), draft.get().data());
             if (preview) {
                 var entry = pool.getAsJsonObject().getAsJsonObject(body);
@@ -358,19 +375,13 @@ final class StationWorkshop {
                 return message(player, "Export preview for " + body + " (" + field + ") " + entry.get(field)
                     + ". Authored loot tables to include " + lootDrafts.keySet() + ".");
             }
-            var info = new JsonObject();
-            info.addProperty("description", "Sable Orbits station workshop exports");
-            info.addProperty("pack_format", SharedConstants.getCurrentVersion().getPackVersion(PackType.SERVER_DATA));
-            var metadata = new JsonObject();
-            metadata.add("pack", info);
-            var gson = new GsonBuilder().setPrettyPrinting().create();
-            writeFile(structurePath(project, id), temp -> NbtIo.writeCompressed(draft.get().data(), temp));
+            StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.structurePath(project, id), draft.get().data());
             for (var entry : lootDrafts.entrySet()) {
-                var lootPath = resourcePath(project, entry.getKey(), "loot_table", ".json");
-                writeFile(lootPath, temp -> Files.writeString(temp, gson.toJson(entry.getValue())));
+                StationWorkshopDatapack.writeJson(StationWorkshopDatapack.lootPath(project, entry.getKey()), entry.getValue());
             }
-            writeFile(project.resolve("pack.mcmeta"), temp -> Files.writeString(temp, gson.toJson(metadata)));
-            writeFile(poolFile, temp -> Files.writeString(temp, gson.toJson(pool)));
+            StationWorkshopDatapack.writeJson(project.resolve("pack.mcmeta"),
+                StationWorkshopDatapack.metadata("Sable Orbits station workshop exports"));
+            StationWorkshopDatapack.writeJson(poolFile, pool);
             return message(player, "Exported " + id + " to " + project + ". Install that folder as a datapack.");
         } catch (IOException | RuntimeException error) {
             LogUtils.getLogger().warn("Could not export workshop structure {}", id, error);
@@ -405,40 +416,11 @@ final class StationWorkshop {
         if (json != null) drafts.put(id, json);
     }
 
-    private static Path structurePath(Path project, ResourceLocation id) {
-        return resourcePath(project, id, "structure", ".nbt");
-    }
-
-    private static Path resourcePath(Path project, ResourceLocation id, String directory, String extension) {
-        var namespace = project.resolve("data").resolve(id.getNamespace()).resolve(directory).normalize();
-        var path = namespace.resolve(id.getPath() + extension).normalize();
-        if (!path.startsWith(namespace) || !namespace.startsWith(project.resolve("data"))) {
-            throw new IllegalArgumentException("Invalid resource ID " + id);
-        }
-        return path;
-    }
-
-    @FunctionalInterface
-    private interface FileWriter {
-        void write(Path temp) throws IOException;
-    }
-
-    private static void writeFile(Path path, FileWriter writer) throws IOException {
-        Files.createDirectories(path.getParent());
-        var temp = Files.createTempFile(path.getParent(), ".workshop", ".tmp");
-        try {
-            writer.write(temp);
-            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
-    }
-
     static int test(ServerPlayer player, StationStructures.Kind kind, ResourceLocation id) {
         var draft = id == null ? capture(player) : load(player, id);
         if (draft.isEmpty()) return 0;
         var active = previews.get(player);
-        var body = active != null ? active.preview().body() : Orbit.inOrbit(player.level())
+        var body = active != null ? active.body() : Orbit.inOrbit(player.level())
             ? LooseStations.orbitingBody(player) : Orbit.bodyOf(player.level());
         if (body == null) return fail(player, "Start a playtest from a planet surface or stable orbit.");
         return play(player, new Preview(draft.get(), kind, body, id == null ? "current selection" : id.toString()));
@@ -446,7 +428,7 @@ final class StationWorkshop {
 
     static int reset(ServerPlayer player) {
         var previous = previews.get(player);
-        return previous == null ? fail(player, "Start a playtest first.") : play(player, previous.preview());
+        return previous == null ? fail(player, "Start a playtest first.") : play(player, previous);
     }
 
     private static int play(ServerPlayer player, Preview preview) {
@@ -471,7 +453,15 @@ final class StationWorkshop {
             success = playSurface(player, preview.draft().template());
         }
         if (!success) return fail(player, "Could not place or enter this playtest.");
-        retire(previews.put(player, new Playtest(preview, hull)));
+        retire(player.getServer(), returnPoint.getCompound("OrbitCopy"));
+        if (hull == null) returnPoint.remove("OrbitCopy");
+        else {
+            var copy = new CompoundTag();
+            copy.putString("Dimension", hull.getLevel().dimension().location().toString());
+            copy.putUUID("Generation", hull.getUniqueId());
+            returnPoint.put("OrbitCopy", copy);
+        }
+        previews.put(player, preview);
         player.getPersistentData().put(RETURN, returnPoint);
         player.sendSystemMessage(Component.literal("Testing " + preview.name() + ". ")
             .append(workshopLink("Reset copy", "reset")).append("  ").append(workshopLink("Return to build", "leave")));
@@ -487,13 +477,9 @@ final class StationWorkshop {
         var hull = LooseStations.spawnPreview(player.getServer().overworld(), preview.body(), preview.draft().template(),
             "workshop " + preview.name());
         if (hull == null) return null;
-        if (!StationCommand.board(player, hull)) {
+        if (!WorkshopOrbit.rendezvous(player, hull)) {
             LooseStations.expire(hull);
             return null;
-        }
-        var handle = RigidBodyHandle.of(hull);
-        if (handle != null && handle.isValid()) {
-            handle.addLinearAndAngularVelocity(new Vector3d(1.5, 0, 0), new Vector3d(0, .04, 0));
         }
         return hull;
     }
@@ -511,6 +497,7 @@ final class StationWorkshop {
         server.forgeGetWorldMap().put(RANGE, level);
         server.markWorldsDirty();
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
+        OrbitHazards.updateVacancy(level);
         return level;
     }
 
@@ -555,7 +542,8 @@ final class StationWorkshop {
         player.teleportTo(destination, arrival.x, arrival.y, arrival.z, returnPoint.getFloat("Yaw"), returnPoint.getFloat("Pitch"));
         if (player.serverLevel() != destination || player.position().distanceToSqr(arrival) >= 1)
             return fail(player, "Could not return from the playtest.");
-        retire(previews.remove(player));
+        retire(player.getServer(), returnPoint.getCompound("OrbitCopy"));
+        previews.remove(player);
         player.getPersistentData().remove(RETURN);
         return message(player, fallback ? "The original dimension closed. Returned to the world spawn."
             : "Returned from the playtest.");
@@ -563,18 +551,28 @@ final class StationWorkshop {
 
     static SolarSystem.Body previewBody(ServerLevel world, ServerPlayer player) {
         var preview = player == null ? null : previews.get(player);
-        return world.dimension().equals(RANGE) && preview != null ? preview.preview().body() : null;
+        return world.dimension().equals(RANGE) && preview != null ? preview.body() : null;
     }
 
-    static boolean isPreview(ServerLevel level, BlockPos localPos) {
+    public static boolean isPreview(ServerLevel level) {
+        return level.dimension().equals(RANGE) || isPreviewOrbit(level);
+    }
+
+    static boolean isPreviewOrbit(ServerLevel level) {
         var id = level.dimension().location();
-        return level.dimension().equals(RANGE)
-            || (id.getNamespace().equals("sableorbits") && id.getPath().startsWith(ORBIT_PREFIX));
+        return id.getNamespace().equals("sableorbits") && id.getPath().startsWith(ORBIT_PREFIX);
     }
 
-    private static void retire(Playtest previous) {
-        var hull = previous == null ? null : previous.hull();
-        if (hull != null && !hull.isRemoved() && hull.getLevel().players().isEmpty()) LooseStations.expire(hull);
+    private static void retire(MinecraftServer server, CompoundTag copy) {
+        if (!copy.hasUUID("Generation")) return;
+        var id = ResourceLocation.tryParse(copy.getString("Dimension"));
+        if (id == null) return;
+        var orbit = server.forgeGetWorldMap().get(ResourceKey.create(Registries.DIMENSION, id));
+        if (orbit == null || !isPreviewOrbit(orbit) || !orbit.players().isEmpty()) return;
+        var generation = OrbitSpaces.data(server).derelictOrbits.getCompound(id.getPath());
+        if (!generation.hasUUID("id") || !generation.getUUID("id").equals(copy.getUUID("Generation"))) return;
+        Stations.loaded(orbit).stream().filter(part -> !part.isRemoved() && Stations.root(part) == part
+            && Stations.info(part).contains(LooseStations.EXPIRES)).findFirst().ifPresent(LooseStations::expire);
     }
 
     private static final class RangeCells extends SavedData {

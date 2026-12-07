@@ -111,7 +111,7 @@ public final class StationLootContainers {
     public static boolean unpackVanillaPreview(RandomizableContainer container, Player player) {
         var key = container.getLootTable();
         if (key == null || !(container.getLevel() instanceof ServerLevel level)
-            || !StationWorkshop.isPreview(level, container.getBlockPos())
+            || !StationWorkshop.isPreview(level)
             || !StationLootTables.hasDraft(level, key.location())) return false;
         var loot = StationLootTables.resolve(level, key.location(), true);
         if (loot == LootTable.EMPTY) return true;
@@ -127,7 +127,7 @@ public final class StationLootContainers {
         if (crate.isLocked() || !(crate.getLevel() instanceof ServerLevel level)) return;
         var id = table(crate);
         if (id == null) return;
-        var loot = StationLootTables.resolve(level, id, StationWorkshop.isPreview(level, crate.getBlockPos()));
+        var loot = StationLootTables.resolve(level, id, StationWorkshop.isPreview(level));
         if (loot == LootTable.EMPTY) return;
         crate.getPersistentData().remove(CRATE_LOOT);
         crate.setChanged();

@@ -160,7 +160,9 @@ final class Flight {
         double standingTolerance = OrbitSpaces.isolated(origin) ? 2.1 : 0.12;
         var wireLinks = WIRES ? ShipWires.onboard(origin,members) : java.util.List.<ShipWires.Link>of();
         var originals = new LinkedHashSet<Entity>();
+        boolean leaveEffects = OrbitHazards.manages(origin);
         for (var entity : origin.getAllEntities()) {
+            if (leaveEffects && OrbitHazards.transientEffect(entity)) continue;
             var deck = Sable.HELPER.getTrackingOrVehicleSubLevel(entity);
             // Adjacent decks can both satisfy the standing tolerance when a dock releases.
             // Keep the other station's tracked crew even if a departing deck is also nearby.

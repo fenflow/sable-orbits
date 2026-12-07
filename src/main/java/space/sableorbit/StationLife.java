@@ -133,7 +133,7 @@ public final class StationLife {
             var checks = new Rendezvous.DistanceChecks(level);
             var intactPlots = new IdentityHashMap<ServerSubLevel, Boolean>();
             for(var part:all) {
-                if(part.isRemoved() || !intactPlots.computeIfAbsent(part, StationLife::intact)) continue;
+                if(part.isRemoved() || WorkshopOrbit.isPlatform(part) || !intactPlots.computeIfAbsent(part, StationLife::intact)) continue;
                 var t=Stations.info(part);
                 if(!t.hasUUID("root")) {
                     var parent=part.getSplitFromSubLevel();
@@ -284,9 +284,11 @@ public final class StationLife {
             if(known.contains("dimension")) {
                 var dim=server.forgeGetWorldMap().get(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
                     net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("sableorbits",known.getString("dimension"))));
-                if(dim!=null && Stations.loaded(dim).stream().noneMatch(StationLife::intact)) {
+                if(dim!=null && Stations.loaded(dim).stream().noneMatch(part -> !WorkshopOrbit.isPlatform(part) && intact(part))) {
                     for(var player:List.copyOf(dim.players())) if(Orbit.isLandable(st.orbiting))
                         SpaceTeleporter.teleport(player,Orbit.levelOf(st.orbiting),player.getX(),800,player.getZ(),false);
+                    if (StationWorkshop.isPreviewOrbit(dim)) WorkshopOrbit.removePlatforms(dim);
+                    OrbitHazards.clear(dim);
                     OrbitSpaces.retire(dim);
                 }
             }

@@ -24,6 +24,7 @@ public class SableOrbits {
         Attitude.register(bus);
         GravityFrame.register(bus);
         LegacyCrew.register();
+        OrbitHazards.register();
         LaunchMotion.TYPES.register(bus);
         bus.addListener(FlightVelocity::register);
         bus.addListener(Boarding::register);
@@ -56,6 +57,7 @@ public class SableOrbits {
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> {
             OrbitSpaces.restore(e.getServer());
             StationWorkshop.restoreRange(e.getServer());
+            StationLootTables.migrateDrafts(e.getServer());
         });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent e) -> {
             if (e.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {

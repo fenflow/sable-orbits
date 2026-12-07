@@ -65,17 +65,22 @@ public final class TriggerDisguise {
         return oriented.rotate(triggerState.getValue(StationTrigger.TURN));
     }
 
-    boolean configure(StationTrigger.Tile tile, ServerLevel level, @Nullable BlockState copied) {
-        if (copied != null && !supports(copied)) return false;
+    boolean configure(StationTrigger.Tile tile, ServerLevel level, @Nullable BlockState copied, StationTrigger.Visibility visibility) {
+        if (copied != null && (visibility != StationTrigger.Visibility.MARKER || !supports(copied))) return false;
         var state = tile.getBlockState();
-        if (get(state) == copied && state.getValue(ACTIVE) == (copied != null)) return true;
+        if (get(state) == copied && state.getValue(ACTIVE) == (copied != null) && state.getValue(StationTrigger.VISIBILITY) == visibility) return true;
+        var previous = stored;
         stored = copied == null ? null : copied.rotate(inverse(state.getValue(StationTrigger.TURN)));
         if (stored != null && state.getValue(StationTrigger.MIRRORED)) stored = stored.mirror(Mirror.LEFT_RIGHT);
         var pos = tile.getBlockPos();
         var profile = copied == null ? Profile.EMPTY : Profile.of(copied.getCollisionShape(level, pos));
-        var updated = state.setValue(ACTIVE, copied != null).setValue(COLLISION, profile);
-        if (updated != state) level.setBlock(pos, updated, Block.UPDATE_ALL);
-        else level.sendBlockUpdated(pos, state, updated, Block.UPDATE_ALL);
+        var updated = state.setValue(ACTIVE, copied != null).setValue(COLLISION, profile).setValue(StationTrigger.VISIBILITY, visibility);
+        if (updated != state) {
+            if (!level.setBlock(pos, updated, Block.UPDATE_ALL)) {
+                stored = previous;
+                return false;
+            }
+        } else level.sendBlockUpdated(pos, state, updated, Block.UPDATE_ALL);
         level.getChunkSource().getLightEngine().checkBlock(pos);
         tile.setChanged();
         return true;

@@ -63,8 +63,12 @@ public final class Boarding {
     }
 
     static boolean arrive(ServerPlayer player, ServerSubLevel deck, Vec3 feet, boolean onDeck) {
+        return arrive(player, deck, feet, onDeck, player.getYRot(), player.getXRot());
+    }
+
+    static boolean arrive(ServerPlayer player, ServerSubLevel deck, Vec3 feet, boolean onDeck, float yaw, float pitch) {
         var level = deck.getLevel();
-        player.teleportTo(level,feet.x,feet.y,feet.z,player.getYRot(),player.getXRot());
+        player.teleportTo(level, feet.x, feet.y, feet.z, yaw, pitch);
         // Dimension travel can be vetoed even though teleportTo returns void.
         if (player.serverLevel() != level || deck.isRemoved() || player.position().distanceToSqr(feet) > 1e-8) return false;
         followOnLoad(player, deck, feet, onDeck);

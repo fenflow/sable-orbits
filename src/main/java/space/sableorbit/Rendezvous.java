@@ -14,6 +14,8 @@ import net.minecraft.world.phys.*;
 import java.util.*;
 
 final class Rendezvous {
+    static final double ARRIVAL_CLEARANCE = 150;
+
     static List<ServerSubLevel> stations(MinecraftServer server) {
         var result = new ArrayList<ServerSubLevel>();
         for (var level : server.getAllLevels()) if (OrbitSpaces.isolated(level))
@@ -35,7 +37,8 @@ final class Rendezvous {
     static boolean available(ServerSubLevel guest, ServerSubLevel host) {
         var a = Stations.nativeStation(guest);
         var b = Stations.nativeStation(host);
-        return guest != host && current(guest) && current(host) && !Stations.info(guest).contains(LooseStations.EXPIRES)
+        return guest != host && current(guest) && current(host) && !StationWorkshop.isPreviewOrbit(host.getLevel())
+            && !Stations.info(guest).contains(LooseStations.EXPIRES)
             && !linked(Stations.info(guest)) && !Stations.info(host).hasUUID("host")
             && !DockedTravel.active(guest) && !DockedTravel.active(host)
             && a != null && b != null && a.orbiting == b.orbiting && a.state == OrbitalStation.StationState.ORBIT && b.state == a.state;
@@ -101,6 +104,13 @@ final class Rendezvous {
         }
         return box;
     }
+
+    static Vec3 withArrivalClearance(HullDistance.Hull host, HullDistance.Hull guest, Vec3 offset) {
+        var gap = HullDistance.closest(host, guest, offset, Double.POSITIVE_INFINITY);
+        if (gap == null || gap.lengthSqr() == 0) return null;
+        return offset.subtract(gap.normalize().scale(gap.length() - ARRIVAL_CLEARANCE));
+    }
+
     private static boolean join(List<ServerSubLevel> guestParts, ServerSubLevel host, boolean publicVisit) {
         var hostTopology = new FlightTopology(host.getLevel());
         var hostParts = Flight.group(host, false, hostTopology);
@@ -121,13 +131,12 @@ final class Rendezvous {
             double low = 0, high = width + depth + 300;
             for (int j = 0; j < 40; j++) {
                 double r = (low + high) / 2;
-                if (Math.hypot(Math.max(0, Math.abs(x*r)-width), Math.max(0, Math.abs(z*r)-depth)) < 150) low = r;
+                if (Math.hypot(Math.max(0, Math.abs(x*r)-width), Math.max(0, Math.abs(z*r)-depth)) < ARRIVAL_CLEARANCE) low = r;
                 else high = r;
             }
             var offset = hostCenter.add(x*high, 0, z*high).subtract(guestCenter);
-            var gap = HullDistance.closest(hostHull, guestHull, offset, Double.POSITIVE_INFINITY);
-            if (gap == null) return false;
-            var physicalOffset = offset.subtract(gap.normalize().scale(gap.length()-150));
+            var physicalOffset = withArrivalClearance(hostHull, guestHull, offset);
+            if (physicalOffset == null) return false;
             var movedBounds = b.move(physicalOffset);
             if (obstacles.stream().anyMatch(box -> box.intersects(movedBounds))) continue;
             var copies = Flight.transferRendezvous(guestParts, host.getLevel(), physicalOffset);

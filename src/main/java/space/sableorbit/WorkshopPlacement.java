@@ -19,7 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,7 +40,9 @@ import space.sableorbit.mixin.TemplatePaletteAccess;
 
 final class WorkshopPlacement {
     private static final String PYLON_LINKS = "sableorbits_workshop_pylon_links";
-    private static final int STAGING_FLAGS = Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_INVISIBLE | Block.UPDATE_SUPPRESS_DROPS;
+    private static final int STAGING_FLAGS = Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_INVISIBLE | Block.UPDATE_SUPPRESS_DROPS
+        | Block.UPDATE_MOVE_BY_PISTON;
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
     private WorkshopPlacement() {}
 
@@ -66,19 +67,21 @@ final class WorkshopPlacement {
             if (state.isAir() || state.is(Blocks.STRUCTURE_VOID) || state.is(Blocks.STRUCTURE_BLOCK)) continue;
             var pos = origin.offset(block.pos());
             if (!bounds.isInside(pos)) return "The template contains a block outside its size.";
-            if (state.getBlock() instanceof StationTrigger) state = state.setValue(BlockStateProperties.POWERED, false);
+            if (state.getBlock() instanceof StationTrigger) state = StationTrigger.editingState(state).setValue(BlockStateProperties.POWERED, false);
             if (cells.putIfAbsent(pos, new Cell(pos, state, block.nbt())) != null) return "The template contains duplicate blocks.";
         }
         if (cells.isEmpty()) return "The structure has no blocks.";
 
         var hull = Sable.HELPER.getContaining(level, origin);
         var author = Protection.Source.of(player);
+        var replacements = new LinkedHashMap<>(cells);
         for (var pos : BlockPos.betweenClosed(origin, end)) {
-            if (!level.isEmptyBlock(pos) || !level.getFluidState(pos).isEmpty()) {
-                return "Clear the editing area at " + pos.toShortString() + " before loading the draft.";
-            }
             if (Sable.HELPER.getContaining(level, pos) != hull) return "The editing area must stay on one hull or in the terrain.";
-            if (!cells.containsKey(pos)) continue;
+            if (!cells.containsKey(pos)) {
+                if (level.isEmptyBlock(pos) && level.getFluidState(pos).isEmpty()) continue;
+                var location = pos.immutable();
+                replacements.put(location, new Cell(location, AIR, null));
+            }
             var world = hull == null ? pos : BlockPos.containing(hull.logicalPose().transformPosition(pos.getCenter()));
             if (!level.getWorldBorder().isWithinBounds(world) || !level.mayInteract(player, world)
                     || !Protection.mayAlter(level, world, author, Protection.Cause.PLACEMENT)) {
@@ -86,49 +89,45 @@ final class WorkshopPlacement {
             }
         }
 
-        var snapshots = new ArrayList<BlockSnapshot>(cells.size());
+        var snapshots = new ArrayList<BlockSnapshot>(replacements.size());
         var stagedOwners = new LinkedHashMap<BlockPos, Long>();
-        var cableNodes = new LinkedHashSet<BlockPos>();
         try {
-            for (var cell : cells.values()) {
-                var pos = cell.position();
-                snapshots.add(BlockSnapshot.create(level.dimension(), level, pos, STAGING_FLAGS));
-                if (!level.setBlock(pos, cell.state(), STAGING_FLAGS)) {
-                    return rollback(level, snapshots, stagedOwners, cableNodes, "Could not place the block at " + pos.toShortString() + ".");
+            BlockMultiblockCore.withoutTeardown(() -> {
+                for (var cell : replacements.values()) {
+                    var pos = cell.position();
+                    var original = BlockSnapshot.create(level.dimension(), level, pos, STAGING_FLAGS);
+                    snapshots.add(original);
+                    if (MultiblockSurface.isFoldedCell(original.getState()) || MultiblockSurface.isFoldedCell(cell.state())) {
+                        stagedOwners.put(pos, MultiblockCoreIndex.lookup(level, pos));
+                        MultiblockCoreIndex.remove(level, pos);
+                    }
+                    clearCell(level, pos);
                 }
-            }
+                for (var cell : cells.values()) setStaged(level, cell.position(), cell.state());
+            });
             // Load the complete geometry before applying machine data or sending any neighbor updates.
             for (var cell : cells.values()) {
                 if (!loadTile(level, cell)) {
-                    return rollback(level, snapshots, stagedOwners, cableNodes,
+                    return rollback(level, snapshots, stagedOwners,
                         "Could not load the block data at " + cell.position().toShortString() + ".");
                 }
             }
             var owners = foldedOwners(level, cells);
             for (var cell : cells.values()) {
                 if (MultiblockSurface.isFoldedCell(cell.state()) && !owners.containsKey(cell.position())) {
-                    return rollback(level, snapshots, stagedOwners, cableNodes,
+                    return rollback(level, snapshots, stagedOwners,
                         "The HBM multiblock part at " + cell.position().toShortString() + " has no machine in this template.");
                 }
             }
             boolean denied = snapshots.size() == 1 ? EventHooks.onBlockPlace(player, snapshots.getFirst(), Direction.UP)
                 : EventHooks.onMultiBlockPlace(player, snapshots, Direction.UP);
-            if (denied || cells.values().stream().anyMatch(cell -> level.getBlockState(cell.position()) != cell.state())) {
-                return rollback(level, snapshots, stagedOwners, cableNodes, "The world rejected placement of this draft.");
+            if (denied || replacements.values().stream().anyMatch(cell -> level.getBlockState(cell.position()) != cell.state())) {
+                return rollback(level, snapshots, stagedOwners, "The world rejected placement of this draft.");
             }
 
             // The ownership index lives outside the structure NBT. Install it before notifying neighbors.
-            owners.forEach((cell, owner) -> {
-                long existing = MultiblockCoreIndex.lookup(level, cell);
-                var existingPos = BlockPos.of(existing);
-                if (existing != Long.MIN_VALUE && !cells.containsKey(existingPos) && level.hasChunkAt(existingPos)
-                        && MultiblockSurface.coreClaims(level, existingPos, cell)) {
-                    throw new IllegalStateException("Outside machine claims " + cell.toShortString());
-                }
-                stagedOwners.put(cell, existing);
-                MultiblockCoreIndex.put(level, cell, owner);
-            });
-            restoreNetworks(level, origin, cells, cableNodes);
+            owners.forEach((cell, owner) -> MultiblockCoreIndex.put(level, cell, owner));
+            restoreNetworks(level, origin, cells);
             for (var snapshot : snapshots) {
                 var pos = snapshot.getPos();
                 level.markAndNotifyBlock(pos, level.getChunkAt(pos), snapshot.getState(), level.getBlockState(pos),
@@ -136,9 +135,27 @@ final class WorkshopPlacement {
             }
         } catch (RuntimeException failure) {
             LogUtils.getLogger().warn("Could not place a workshop draft at {}", origin, failure);
-            return rollback(level, snapshots, stagedOwners, cableNodes, "The draft could not be placed. Check the server log.");
+            return rollback(level, snapshots, stagedOwners, "The draft could not be placed. Check the server log.");
         }
         return null;
+    }
+
+    private static void clearCell(ServerLevel level, BlockPos pos) {
+        var previous = level.getBlockState(pos);
+        var tile = level.getBlockEntity(pos);
+        // Detach storage before onRemove so overwriting a container cannot drop or duplicate its items.
+        if (tile != null) level.removeBlockEntity(pos);
+        if (isPowerCable(previous)) PowerGraph.get(level).removeNode(pos.asLong());
+        setStaged(level, pos, AIR);
+        if (tile instanceof GraphResident || MultiblockSurface.isFoldedCell(previous)) {
+            LevelNodeGraph.invalidateEndpointsAround(level, pos);
+        }
+    }
+
+    private static void setStaged(ServerLevel level, BlockPos pos, BlockState state) {
+        if (level.getBlockState(pos) != state && !level.setBlock(pos, state, STAGING_FLAGS)) {
+            throw new IllegalStateException("Could not set " + state + " at " + pos.toShortString());
+        }
     }
 
     private static boolean loadTile(ServerLevel level, Cell cell) {
@@ -184,7 +201,12 @@ final class WorkshopPlacement {
         return owners;
     }
 
-    private static void restoreNetworks(ServerLevel level, BlockPos origin, Map<BlockPos, Cell> cells, Set<BlockPos> cableNodes) {
+    private static boolean isPowerCable(BlockState state) {
+        var block = state.getBlock();
+        return block instanceof BlockCable || block instanceof BlockCablePaintable || block instanceof WireCoated;
+    }
+
+    private static void restoreNetworks(ServerLevel level, BlockPos origin, Map<BlockPos, Cell> cells) {
         var chunks = new LinkedHashSet<LevelChunk>();
         for (var cell : cells.values()) {
             var pos = cell.position();
@@ -197,9 +219,7 @@ final class WorkshopPlacement {
                     }
                 }
             }
-            var block = cell.state().getBlock();
-            if (block instanceof BlockCable || block instanceof BlockCablePaintable || block instanceof WireCoated) {
-                cableNodes.add(pos);
+            if (isPowerCable(cell.state())) {
                 PowerGraph.get(level).addNode(pos.asLong(), PowerGraphProvider.INSTANCE.createData(cell.state()), 63);
             }
             if (tile instanceof GraphResident || MultiblockSurface.isFoldedCell(cell.state())) {
@@ -211,20 +231,24 @@ final class WorkshopPlacement {
         for (var chunk : chunks) LevelNodeGraph.onChunkFull(level, chunk);
     }
 
-    private static String rollback(ServerLevel level, List<BlockSnapshot> snapshots, Map<BlockPos, Long> originalOwners,
-                                   Set<BlockPos> cableNodes, String error) {
-        // Remove copied ownership and drop no inventory if a veto leaves staged storage in the world.
+    private static String rollback(ServerLevel level, List<BlockSnapshot> snapshots, Map<BlockPos, Long> originalOwners, String error) {
+        var restored = new LinkedHashMap<BlockPos, Cell>();
         BlockMultiblockCore.withoutTeardown(() -> {
+            // Clear even matching block states so the snapshot can recreate its original block entity.
+            for (var snapshot : snapshots.reversed()) clearCell(level, snapshot.getPos());
             for (var snapshot : snapshots.reversed()) {
-                level.removeBlockEntity(snapshot.getPos());
-                snapshot.restore(Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+                var pos = snapshot.getPos();
+                var state = snapshot.getState();
+                if (state != AIR) snapshot.restore(STAGING_FLAGS);
+                if (!state.isAir()) restored.put(pos, new Cell(pos, state, null));
+                level.sendBlockUpdated(pos, AIR, state, Block.UPDATE_CLIENTS);
             }
         });
         originalOwners.forEach((cell, owner) -> {
             if (owner == Long.MIN_VALUE) MultiblockCoreIndex.remove(level, cell);
             else MultiblockCoreIndex.put(level, cell, BlockPos.of(owner));
         });
-        for (var pos : cableNodes) PowerGraph.get(level).removeNode(pos.asLong());
+        restoreNetworks(level, BlockPos.ZERO, restored);
         return error;
     }
 }

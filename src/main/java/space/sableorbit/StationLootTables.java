@@ -6,6 +6,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.mojang.logging.LogUtils;
 import com.mojang.serialization.JsonOps;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,6 +27,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
@@ -169,14 +172,34 @@ final class StationLootTables {
         if (!errors.isEmpty()) return errors;
         try {
             var compiled = compile(level, id, draft, Scenario.CURRENT);
+            var encoded = draft.write(level.registryAccess());
+            StationWorkshopDatapack.saveLoot(level.getServer(), id, compiled.json);
             var storage = storage(level);
-            storage.drafts.put(id, draft.write(level.registryAccess()));
+            storage.drafts.put(id, encoded);
             storage.compiled.put(id, compiled);
             storage.invalid.remove(id);
             storage.setDirty();
             return List.of();
         } catch (IllegalArgumentException invalid) {
             return List.of("This loot table could not be saved. " + invalid.getMessage());
+        } catch (IOException error) {
+            LogUtils.getLogger().warn("Could not write workshop loot table {}", id, error);
+            return List.of("Could not save the loot table to the world datapack. Check the server log.");
+        }
+    }
+
+    static void migrateDrafts(MinecraftServer server) {
+        var level = server.overworld();
+        var pack = StationWorkshopDatapack.root(server);
+        for (var id : ids(level)) {
+            try {
+                if (Files.isRegularFile(StationWorkshopDatapack.lootPath(pack, id))) continue;
+                var compiled = prepared(level, id);
+                if (compiled != null) StationWorkshopDatapack.saveLoot(server, id, compiled.json);
+            } catch (IOException | IllegalArgumentException error) {
+                LogUtils.getLogger().warn("Could not copy existing workshop loot table {} into the world datapack: {}",
+                    id, error.getMessage());
+            }
         }
     }
 

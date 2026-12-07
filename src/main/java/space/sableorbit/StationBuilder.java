@@ -197,6 +197,7 @@ final class StationBuilder {
             session.inspected = trigger.getBlockPos();
             data = StationTrigger.writeRules(trigger.rules());
             data.putBoolean("Draft", trigger.draft());
+            data.putBoolean("InvisibleOnStructures", trigger.invisibleOnStructures());
             var disguise = trigger.disguise();
             if (disguise != null) data.put("Disguise", NbtUtils.writeBlockState(disguise));
             if (session.mark != null && player.serverLevel().hasChunkAt(session.mark)) {
@@ -210,7 +211,7 @@ final class StationBuilder {
         }
         if (tile == null) {
             var templates = new ListTag();
-            try (var ids = player.serverLevel().getStructureManager().listTemplates()) {
+            try (var ids = StationWorkshop.listTemplates(player.serverLevel())) {
                 ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)
                     .forEach(id -> templates.add(StringTag.valueOf(id)));
             }
@@ -253,6 +254,7 @@ final class StationBuilder {
         for (var stack : reward.stacks()) if (!stack.isEmpty()) items.add(stack.save(registries));
         data.put("Reward", items);
         if (reward.lootTable() != null) data.putString("Loot", reward.lootTable().toString());
+        else data.remove("Loot");
     }
 
     private static StationSalvage.Reward loadReward(CompoundTag data, net.minecraft.core.HolderLookup.Provider registries) {
@@ -284,7 +286,7 @@ final class StationBuilder {
             }
             if (packet.data().contains("PlaceTemplate", Tag.TAG_STRING)) {
                 var id = ResourceLocation.tryParse(packet.data().getString("PlaceTemplate"));
-                if (id == null || player.serverLevel().getStructureManager().get(id).isEmpty()) {
+                if (id == null || StationWorkshop.findTemplate(player.serverLevel(), id).isEmpty()) {
                     player.sendSystemMessage(Component.literal("No saved structure with that template ID."));
                     return;
                 }
@@ -310,7 +312,12 @@ final class StationBuilder {
         }
         if (tile instanceof StationTrigger.Tile trigger) {
             var rules = StationTrigger.readRules(packet.data());
-            for (var rule : rules) for (var action : rule.actions()) if (action.data().contains("target")) {
+            for (var rule : rules) for (var action : rule.actions()) {
+                if (action.type() == StationAction.Type.DESTRUCTIVE && !action.validDestruction()) {
+                    player.sendSystemMessage(Component.literal("Choose an available effect and variant for the destructive event."));
+                    return;
+                }
+                if (!action.data().contains("target")) continue;
                 var target = action.offset();
                 long reach = Math.abs((long)target.getX()) + Math.abs((long)target.getY()) + Math.abs((long)target.getZ());
                 if (reach > 512 || !sameFrame(level, pos,
@@ -322,7 +329,7 @@ final class StationBuilder {
             if (packet.data().getBoolean("ChangeDisguise")) {
                 var disguise = packet.data().contains("Disguise", Tag.TAG_COMPOUND)
                     ? NbtUtils.readBlockState(player.registryAccess().lookupOrThrow(Registries.BLOCK), packet.data().getCompound("Disguise")) : null;
-                if (!trigger.setDisguise(disguise)) {
+                if (!trigger.setAppearance(disguise, packet.data().getBoolean("InvisibleOnStructures"))) {
                     player.sendSystemMessage(Component.literal("Choose a model block without a block entity or fluid as a disguise."));
                     return;
                 }
@@ -373,7 +380,8 @@ final class StationBuilder {
 
     private static void handleLoot(ServerPlayer player, Session session, CompoundTag request) {
         var level = player.serverLevel();
-        var id = ResourceLocation.tryParse(request.getString("Id"));
+        var parsedId = ResourceLocation.tryParse(request.getString("Id").strip());
+        var id = parsedId == null || parsedId.getPath().isEmpty() ? null : parsedId;
         var reply = new CompoundTag();
         var operation = request.getString("LootOp");
         var messages = new ListTag();
@@ -409,7 +417,7 @@ final class StationBuilder {
             var errors = StationLootTables.save(level, id, draft);
             errors.forEach(message -> messages.add(StringTag.valueOf(message)));
             if (errors.isEmpty()) {
-                messages.add(StringTag.valueOf("Saved draft " + id));
+                messages.add(StringTag.valueOf("Saved " + id + " in the world datapack. Run /reload to apply changes in game."));
                 reply.putString("Saved", id.toString());
             }
         } else if (operation.equals("assign")) {

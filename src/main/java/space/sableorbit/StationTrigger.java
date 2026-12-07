@@ -17,9 +17,11 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
@@ -57,6 +59,7 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
     private static final BooleanProperty POWERED = BlockStateProperties.POWERED;
     static final BooleanProperty MIRRORED = BooleanProperty.create("mirrored");
     static final EnumProperty<Rotation> TURN = RocketPlacement.FOOTPRINT_ROTATION;
+    static final EnumProperty<Visibility> VISIBILITY = EnumProperty.create("workshop_visibility", Visibility.class);
     private static final VoxelShape OUTLINE = box(4, 0, 4, 12, 3, 12);
 
     StationTrigger() {
@@ -66,8 +69,29 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
     private StationTrigger(Properties properties) {
         super(properties);
         registerDefaultState(defaultBlockState().setValue(POWERED, false).setValue(MIRRORED, false).setValue(TURN, Rotation.NONE)
-            .setValue(TriggerDisguise.ACTIVE, false).setValue(TriggerDisguise.COLLISION, TriggerDisguise.Profile.EMPTY));
+            .setValue(TriggerDisguise.ACTIVE, false).setValue(TriggerDisguise.COLLISION, TriggerDisguise.Profile.EMPTY)
+            .setValue(VISIBILITY, Visibility.MARKER));
     }
+
+    enum Visibility implements StringRepresentable {
+        MARKER("marker"), EDITING("editing"), HIDDEN("hidden");
+
+        private final String name;
+
+        Visibility(String name) { this.name = name; }
+        @Override public String getSerializedName() { return name; }
+    }
+
+    static BlockState editingState(BlockState state) { return state.getValue(VISIBILITY) == Visibility.HIDDEN
+        ? state.setValue(VISIBILITY, Visibility.EDITING) : state; }
+
+    static void publishVisibility(CompoundTag properties) {
+        if (properties.getString(VISIBILITY.getName()).equals(Visibility.EDITING.getSerializedName())) {
+            properties.putString(VISIBILITY.getName(), Visibility.HIDDEN.getSerializedName());
+        }
+    }
+
+    private static boolean hidden(BlockState state) { return state.getValue(VISIBILITY) == Visibility.HIDDEN; }
 
     enum Repeat {
         WRECK("Once per wreck"), VISITOR("Once per visitor"), ENTRY("Every entry");
@@ -139,22 +163,30 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
 
     @Override protected MapCodec<StationTrigger> codec() { return CODEC; }
     @Override protected RenderShape getRenderShape(BlockState state) {
-        return state.getValue(TriggerDisguise.ACTIVE) ? RenderShape.INVISIBLE : RenderShape.MODEL;
+        return hidden(state) || state.getValue(TriggerDisguise.ACTIVE) ? RenderShape.INVISIBLE : RenderShape.MODEL;
     }
     @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new Tile(pos, state); }
     static boolean canDisguise(BlockState state) { return TriggerDisguise.supports(state); }
 
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        if (hidden(state)) return Shapes.empty();
         var copy = TriggerDisguise.at(state, level, pos);
         return copy == null ? OUTLINE : copy.getShape(level, pos, context);
     }
 
+    @Override protected boolean canBeReplaced(BlockState state, BlockPlaceContext context) {
+        return hidden(state) || super.canBeReplaced(state, context);
+    }
+
     @Override protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        if (hidden(state)) return Shapes.empty();
         var copy = TriggerDisguise.at(state, level, pos);
         return copy == null ? TriggerDisguise.collision(state) : copy.getCollisionShape(level, pos, context);
     }
 
-    @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) { return TriggerDisguise.collision(state); }
+    @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) {
+        return hidden(state) ? Shapes.empty() : TriggerDisguise.collision(state);
+    }
 
     @Override protected VoxelShape getBlockSupportShape(BlockState state, BlockGetter level, BlockPos pos) {
         var copy = TriggerDisguise.at(state, level, pos);
@@ -272,7 +304,7 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
     @Override protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) { return state.getValue(POWERED) ? 15 : 0; }
 
     @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(POWERED, TURN, MIRRORED, TriggerDisguise.ACTIVE, TriggerDisguise.COLLISION);
+        builder.add(POWERED, TURN, MIRRORED, TriggerDisguise.ACTIVE, TriggerDisguise.COLLISION, VISIBILITY);
     }
 
     @Override protected BlockState rotate(BlockState state, Rotation rotation) {
@@ -360,14 +392,29 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
 
         Tile(BlockPos pos, BlockState state) { super(StationBuilder.TRIGGER_TILE.get(), pos, state); }
 
-        @Nullable BlockState disguise() {
-            var state = getBlockState();
-            return state.getValue(TriggerDisguise.ACTIVE) ? disguise.get(state) : null;
+        @Nullable BlockState disguise() { return disguise(getBlockState()); }
+
+        @Nullable BlockState disguise(BlockState triggerState) {
+            return triggerState.getValue(VISIBILITY) == Visibility.MARKER && triggerState.getValue(TriggerDisguise.ACTIVE)
+                ? disguise.get(triggerState) : null;
         }
-        @Nullable BlockState disguise(BlockState triggerState) { return disguise.get(triggerState); }
 
         boolean setDisguise(@Nullable BlockState state) {
-            return level instanceof ServerLevel server && disguise.configure(this, server, state);
+            return setAppearance(state, false);
+        }
+
+        boolean invisibleOnStructures() { return getBlockState().getValue(VISIBILITY) != Visibility.MARKER; }
+
+        boolean setAppearance(@Nullable BlockState state, boolean invisible) {
+            if (!(level instanceof ServerLevel server)) return false;
+            var visibility = invisible ? concealedVisibility(server) : Visibility.MARKER;
+            return disguise.configure(this, server, state, visibility);
+        }
+
+        private Visibility concealedVisibility(ServerLevel level) {
+            if (draft) return Visibility.EDITING;
+            return hidden(getBlockState()) || Sable.HELPER.getContaining(level, worldPosition) != null
+                ? Visibility.HIDDEN : Visibility.EDITING;
         }
 
         private void saveDisguise(CompoundTag tag, HolderLookup.Provider registries) { disguise.save(tag); }
@@ -405,9 +452,9 @@ final class StationTrigger extends BaseEntityBlock implements BlockSubLevelColli
         void setPower(ServerLevel level, boolean powered) {
             if (isRemoved()) return;
             var state = getBlockState();
-            if (state.getValue(POWERED) != powered) {
-                level.setBlock(worldPosition, state.setValue(POWERED, powered), Block.UPDATE_ALL);
-            }
+            var updated = state.setValue(POWERED, powered);
+            if (invisibleOnStructures()) updated = updated.setValue(VISIBILITY, concealedVisibility(level));
+            if (state != updated) level.setBlock(worldPosition, updated, Block.UPDATE_ALL);
         }
 
         private void tick(ServerLevel level) {

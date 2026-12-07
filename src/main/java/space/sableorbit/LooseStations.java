@@ -35,6 +35,7 @@ import space.sableorbit.mixin.TemplatePaletteAccess;
 
 final class LooseStations {
     static final String EXPIRES = "looseStationExpires";
+    private static final String DERELICT_PREFIX = "station_derelict_";
     private static final String RETURN = "sableorbits_derelict_return";
     private static final int MINUTE = 20 * 60;
     private static final List<Block> SKIP = List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.VOID_AIR, Blocks.STRUCTURE_VOID, Blocks.STRUCTURE_BLOCK);
@@ -92,6 +93,11 @@ final class LooseStations {
         return spawn(source, body, template, nameForLog, true);
     }
 
+    static boolean isTemporaryOrbit(ServerLevel level) {
+        return StationWorkshop.isPreviewOrbit(level) || OrbitSpaces.isolated(level)
+            && level.dimension().location().getPath().startsWith(DERELICT_PREFIX);
+    }
+
     private static ServerSubLevel spawn(ServerLevel source, SolarSystem.Body body, StructureTemplate template, String nameForLog,
                                         boolean preview) {
         var server = source.getServer();
@@ -101,11 +107,14 @@ final class LooseStations {
         // Reuse vacant event orbits. A surviving rendezvous group can keep its dimension indefinitely.
         ServerLevel orbit;
         for (int slot = 0; ; slot++) {
-            String name = (preview ? StationWorkshop.ORBIT_PREFIX : "station_derelict_") + body.name + "_" + slot;
+            String name = (preview ? StationWorkshop.ORBIT_PREFIX : DERELICT_PREFIX) + body.name + "_" + slot;
             orbit = OrbitSpaces.open(server, name);
-            var plots = SubLevelContainer.getContainer(orbit);
-            if (plots == null) return null;
-            if (plots.getOccupancy().isEmpty() && plots.getAllTickets().isEmpty() && orbit.players().isEmpty()) break;
+            if (SubLevelContainer.getContainer(orbit) == null) return null;
+            if (OrbitSpaces.noPlots(orbit) && orbit.players().isEmpty()) break;
+        }
+        if (!OrbitHazards.clearRetiredCopy(orbit)) {
+            OrbitSpaces.retire(orbit);
+            return null;
         }
         var hull = placeHull(orbit, template);
         if (hull == null) {
@@ -126,6 +135,7 @@ final class LooseStations {
         var generation = new CompoundTag();
         generation.putUUID("id", hull.getUniqueId());
         generation.putString("body", body.name);
+        generation.putBoolean("TrackEntities", true);
         var spaces = OrbitSpaces.data(server);
         spaces.derelictOrbits.put(orbit.dimension().location().getPath(), generation);
         spaces.setDirty();
@@ -216,6 +226,12 @@ final class LooseStations {
         for (var part : members) {
             StationMachines.depart(part);
             plots.removeSubLevel(part, SubLevelRemovalReason.REMOVED);
+        }
+        if (StationWorkshop.isPreviewOrbit(orbit)) WorkshopOrbit.removePlatforms(orbit);
+        if (OrbitSpaces.noPlots(orbit) && orbit.players().isEmpty()) {
+            OrbitHazards.clearRetiredCopy(orbit);
+        } else {
+            OrbitHazards.clear(orbit);
         }
         StationLife.deregister(StationData.get(server), station);
         var store = OrbitSpaces.data(server);

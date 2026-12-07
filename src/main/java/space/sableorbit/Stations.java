@@ -235,13 +235,15 @@ final class Stations {
                 || DockedTravel.active(root)
                 || (!emergency && Rendezvous.linked(info(root)))
                 || station.state != OrbitalStation.StationState.ORBIT || !Orbit.isLandable(station.orbiting)) return false;
-        var container = SubLevelContainer.getContainer(root.getLevel());
+        var origin = root.getLevel();
+        var container = SubLevelContainer.getContainer(origin);
         if (container.getAllTickets().keySet().stream().anyMatch(id -> container.getSubLevel(id) == null)) return false;
-        var target = root.getLevel().getServer().getLevel(Orbit.levelOf(station.orbiting));
+        var target = origin.getServer().getLevel(Orbit.levelOf(station.orbiting));
         if (target == null) return false;
         var p = root.logicalPose().position();
         var parts = Flight.transfer(Flight.group(root), target, new Vec3(x - p.x, 800 - p.y, z - p.z));
         if (parts.isEmpty()) return false;
+        OrbitHazards.clear(origin);
         for (var part : parts) {
             var previous = info(part);
             var landed = previous.copy();
