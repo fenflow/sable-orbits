@@ -17,7 +17,7 @@
   "block.sableorbits.docking_port_io_extender": "Docking Port I/O Extender",
   "screen.sableorbits.docking_port.unlock": "Unlock rotation",
   "screen.sableorbits.docking_port.lock": "Lock rotation",
-  "screen.sableorbits.docking_port.swivel": "Latched · Free rotation",
+  "screen.sableorbits.docking_port.swivel": "Latched · Axial rotation",
   "screen.sableorbits.docking_port.fixed": "Latched · Rotation locked",
   "screen.sableorbits.docking_port.open": "Unlatched",
   "block.sableorbits.salvage_prop": "Salvage Prop",

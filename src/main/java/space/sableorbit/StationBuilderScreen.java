@@ -62,15 +62,15 @@ final class StationBuilderScreen extends Screen {
 
     private StationBuilderScreen(StationBuilder.Open packet) {
         super(Component.literal(switch (packet.editor()) {
-            case 1 -> "Proximity trigger";
-            case 2 -> "Salvage and loot";
+            case StationBuilder.Open.TRIGGER -> "Proximity trigger";
+            case StationBuilder.Open.SALVAGE -> "Salvage and loot";
             default -> "Station workshop";
         }));
         this.packet = packet;
         data = packet.data().copy();
         exportPreview = exportKey().equals(lastExportPreview);
-        if (packet.editor() == 1) StationTrigger.readRules(data).forEach(rule -> radii.add(new RadiusEditor(rule)));
-        if (packet.editor() == 2 && Minecraft.getInstance().level != null) {
+        if (packet.editor() == StationBuilder.Open.TRIGGER) StationTrigger.readRules(data).forEach(rule -> radii.add(new RadiusEditor(rule)));
+        if (packet.editor() == StationBuilder.Open.SALVAGE && Minecraft.getInstance().level != null) {
             var registries = Minecraft.getInstance().level.registryAccess();
             for (var item : data.getList("Reward", Tag.TAG_COMPOUND)) {
                 if (item instanceof CompoundTag stack) reward.add(ItemStack.parseOptional(registries, stack));
@@ -80,9 +80,13 @@ final class StationBuilderScreen extends Screen {
     }
 
     static void open(StationBuilder.Open packet) {
-        if (packet.editor() == 4) Minecraft.getInstance().setScreen(new StationAssemblyScreen(packet));
-        else if (packet.editor() == 3) StationLootScreen.receive(packet);
-        else Minecraft.getInstance().setScreen(new StationBuilderScreen(packet));
+        switch (packet.editor()) {
+            case StationBuilder.Open.ASSEMBLY -> Minecraft.getInstance().setScreen(new StationAssemblyScreen(packet));
+            case StationBuilder.Open.LOOT, StationBuilder.Open.LOOT_REPLY -> StationLootScreen.receive(packet);
+            case StationBuilder.Open.WORKSHOP, StationBuilder.Open.TRIGGER, StationBuilder.Open.SALVAGE ->
+                Minecraft.getInstance().setScreen(new StationBuilderScreen(packet));
+            default -> {}
+        }
     }
 
     @Override protected void init() {
@@ -93,8 +97,8 @@ final class StationBuilderScreen extends Screen {
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
         footer = top + panelHeight - 29;
-        if (packet.editor() == 1) trigger();
-        else if (packet.editor() == 2) salvage();
+        if (packet.editor() == StationBuilder.Open.TRIGGER) trigger();
+        else if (packet.editor() == StationBuilder.Open.SALVAGE) salvage();
         else workshop();
     }
 
@@ -223,7 +227,7 @@ final class StationBuilderScreen extends Screen {
                 ? "Invisible on structures" : disguiseName(data.getCompound("Disguise")))));
         y += 24;
         label("Radius", x, y + 5);
-        input(Integer.toString(rule.radius()), x + 36, y, 32, 2,
+        input(Integer.toString(rule.radius()), x + 36, y, 32, 3,
             value -> number(value, n -> values.putInt("Radius", Math.clamp(n, 1, StationTrigger.MAX_RADIUS))));
         button(rule.lineOfSight() ? "Sight required" : "Through walls", x + 76, y, 86, () -> {
             values.putBoolean("LineOfSight", !rule.lineOfSight()); init();
@@ -514,10 +518,10 @@ final class StationBuilderScreen extends Screen {
     }
 
     private void save() {
-        if (packet.editor() == 1) {
+        if (packet.editor() == StationBuilder.Open.TRIGGER) {
             data.merge(StationTrigger.writeRules(radii.stream().map(RadiusEditor::rule).toList()));
         }
-        if (packet.editor() == 2 && minecraft.level != null) {
+        if (packet.editor() == StationBuilder.Open.SALVAGE && minecraft.level != null) {
             var registries = minecraft.level.registryAccess();
             var table = data.getString("Loot").strip();
             var loot = table.isEmpty() ? null : ResourceLocation.tryParse(table);

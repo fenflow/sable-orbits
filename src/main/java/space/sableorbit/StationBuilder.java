@@ -236,7 +236,8 @@ final class StationBuilder {
             data.putLong("Mark", offset.asLong());
         }
         data.putString("Mode", session.mode.name());
-        PacketDistributor.sendToPlayer(player, new Open(session.editor, tile instanceof StationTrigger.Tile ? 1 : tile == null ? 0 : 2, data));
+        int editor = tile instanceof StationTrigger.Tile ? Open.TRIGGER : tile == null ? Open.WORKSHOP : Open.SALVAGE;
+        PacketDistributor.sendToPlayer(player, new Open(session.editor, editor, data));
     }
 
     private static boolean sameFrame(ServerLevel level, BlockPos first, BlockPos second) {
@@ -417,7 +418,7 @@ final class StationBuilder {
         }
         data.put("Assemblies", assemblies);
         overlay(player, session);
-        PacketDistributor.sendToPlayer(player, new Open(session.editor, 4, data));
+        PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.ASSEMBLY, data));
     }
 
     private static void lootEditor(ServerPlayer player, Session session, ResourceLocation id) {
@@ -432,7 +433,7 @@ final class StationBuilder {
             var draft = StationLootTables.get(player.serverLevel(), id);
             if (draft != null) data.put("Draft", draft.write(player.registryAccess()));
         }
-        PacketDistributor.sendToPlayer(player, new Open(session.editor, 3, data));
+        PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.LOOT, data));
     }
 
     private static ListTag availableLoot(ServerLevel level) {
@@ -499,10 +500,17 @@ final class StationBuilder {
             } else messages.add(StringTag.valueOf("Choose an existing loot table or save this draft first."));
         }
         reply.put("Messages", messages);
-        PacketDistributor.sendToPlayer(player, new Open(session.editor, 4, reply));
+        PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.LOOT_REPLY, reply));
     }
 
     record Open(UUID token, int editor, CompoundTag data) implements CustomPacketPayload {
+        static final int WORKSHOP = 0;
+        static final int TRIGGER = 1;
+        static final int SALVAGE = 2;
+        static final int LOOT = 3;
+        static final int ASSEMBLY = 4;
+        static final int LOOT_REPLY = 5;
+
         private static final Type<Open> TYPE = new Type<>(id("workshop_open"));
         private static final StreamCodec<RegistryFriendlyByteBuf, Open> CODEC = StreamCodec.of((buf, value) -> {
             buf.writeUUID(value.token); buf.writeVarInt(value.editor); buf.writeNbt(value.data);

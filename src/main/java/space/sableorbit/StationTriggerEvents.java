@@ -12,9 +12,6 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.phys.Vec3;
 
 final class StationTriggerEvents {
     private static final int MAX_VISITORS = 4096;
@@ -66,21 +63,18 @@ final class StationTriggerEvents {
         }
         if (farthest == 0) return List.of();
         var center = StationTrigger.worldPoint(level, pos);
-        var result = new ArrayList<Nearby>();
+        int limitSquared = farthest * farthest;
+        int sightSquared = farthestVisible * farthestVisible;
+        ArrayList<Nearby> result = null;
         for (var player : level.players()) {
             if (!player.isAlive() || player.isSpectator()) continue;
             double distance = player.position().distanceToSqr(center);
-            if (distance > farthest * farthest) continue;
-            result.add(new Nearby(player, distance, farthestVisible > 0 && distance <= farthestVisible * farthestVisible
-                && sees(level, pos, player, center)));
+            if (distance > limitSquared) continue;
+            if (result == null) result = new ArrayList<>();
+            result.add(new Nearby(player, distance, sightSquared > 0 && distance <= sightSquared
+                && StationSight.clear(level, pos, player, center)));
         }
-        return result;
-    }
-
-    static boolean sees(ServerLevel level, BlockPos pos, ServerPlayer player, Vec3 center) {
-        var hit = level.clip(new ClipContext(player.getEyePosition(), center, ClipContext.Block.VISUAL,
-            ClipContext.Fluid.NONE, new StationSight(player)));
-        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(pos);
+        return result == null ? List.of() : result;
     }
 
     CompoundTag save() {
@@ -131,7 +125,7 @@ final class StationTriggerEvents {
         private void tick(ServerLevel level, StationTrigger.Tile tile, long now, boolean scan, List<Nearby> contacts) {
             List<Nearby> nearby = List.of();
             if (scan && watchesPlayers()) {
-                nearby = contacts.stream().filter(this::inRadius).toList();
+                if (!contacts.isEmpty()) nearby = contacts.stream().filter(this::inRadius).toList();
                 if (occupancyPower && nearby.isEmpty()) output(level, tile, now, 0);
                 if (enabled && rule.repeat() == StationTrigger.Repeat.ENTRY && !rule.actions().isEmpty()) {
                     observeEntries(tile, nearby);

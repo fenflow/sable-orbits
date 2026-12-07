@@ -108,7 +108,7 @@ final class StationLootScreen extends Screen {
 
     static void receive(StationBuilder.Open packet) {
         var client = Minecraft.getInstance();
-        if (packet.editor() == 3) {
+        if (packet.editor() == StationBuilder.Open.LOOT) {
             client.setScreen(new StationLootScreen(packet));
         } else if (client.screen instanceof StationLootScreen screen && packet.token().equals(screen.token)) {
             screen.reply(packet.data());

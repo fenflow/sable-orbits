@@ -1,9 +1,8 @@
 package space.sableorbit;
 
-import dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis;
 import dev.ryanhcode.sable.api.physics.constraint.FixedConstraintConfiguration;
-import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
 import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
+import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintConfiguration;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
@@ -14,16 +13,12 @@ import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 
 import javax.annotation.Nullable;
-import java.util.Set;
 
 /** Aligns two powered mating planes before latching their centers. */
 final class PortCoupling {
     private static final double LOCK_DISTANCE = .18;
     private static final double LOCK_ANGLE = 2 * Math.sin(Math.toRadians(12) / 2);
     private static final double BREAK_CAPTURE_RANGE = 5;
-    private static final Set<ConstraintJointAxis> TRANSLATION_AXES = Set.of(
-        ConstraintJointAxis.LINEAR_X, ConstraintJointAxis.LINEAR_Y, ConstraintJointAxis.LINEAR_Z);
-
     final DockingPortTile first;
     private final DockingPortTile second;
     private final ServerSubLevel firstPlot;
@@ -33,6 +28,8 @@ final class PortCoupling {
     private final Quaterniond mountedRotation;
     private final Vector3d firstAnchor;
     private final Vector3d secondAnchor;
+    private final Vector3d firstAxis;
+    private final Vector3d secondAxis;
     private PhysicsConstraintHandle joint;
     private boolean jointRotationLocked;
 
@@ -50,6 +47,8 @@ final class PortCoupling {
         secondFacing = second.facing();
         firstAnchor = first.localCenter();
         secondAnchor = second.localCenter();
+        firstAxis = axis(firstFacing);
+        secondAxis = axis(secondFacing.getOpposite());
         mountedRotation = restoredRotation == null ? nearestOpposingRotation() : new Quaterniond(restoredRotation);
     }
 
@@ -75,6 +74,10 @@ final class PortCoupling {
         return plot == null ? new Quaterniond() : plot.logicalPose().orientation();
     }
 
+    private static Vector3d axis(Direction direction) {
+        return new Vector3d(direction.getStepX(), direction.getStepY(), direction.getStepZ());
+    }
+
     static Quaterniond relativeRotation(ServerSubLevel first, @Nullable ServerSubLevel second) {
         return new Quaterniond(first.logicalPose().orientation()).conjugate().mul(orientation(second)).normalize();
     }
@@ -94,7 +97,7 @@ final class PortCoupling {
 
     boolean canRestore() {
         return displacement().lengthSquared() <= .5 * .5
-            && (!wantsRotationLocked() || turnError().lengthSquared() <= .5 * .5);
+            && turnError().lengthSquared() <= .5 * .5;
     }
 
     void maintain(ServerLevel level) {
@@ -137,8 +140,8 @@ final class PortCoupling {
         var pipeline = physics.getPipeline();
         PhysicsConstraintHandle replacement = rotationLocked
             ? pipeline.addConstraint(firstPlot, secondPlot, new FixedConstraintConfiguration(firstAnchor, secondAnchor, rotation))
-            : pipeline.addConstraint(firstPlot, secondPlot, new GenericConstraintConfiguration(
-                firstAnchor, secondAnchor, new Quaterniond(), new Quaterniond(), TRANSLATION_AXES));
+            : pipeline.addConstraint(firstPlot, secondPlot,
+                new RotaryConstraintConfiguration(firstAnchor, secondAnchor, firstAxis, secondAxis));
         if (replacement == null || !replacement.isValid()) return false;
         if (joint != null && joint.isValid()) joint.remove();
         joint = replacement;
@@ -191,7 +194,12 @@ final class PortCoupling {
             }
         }
 
-        var angular = limit(turnError().mul(4).add(spin(secondBody).sub(spin(firstBody))).mul(12), 28);
+        var relativeSpin = spin(secondBody).sub(spin(firstBody));
+        if (!wantsRotationLocked()) {
+            var axis = firstPlot.logicalPose().transformNormal(firstAxis, new Vector3d());
+            relativeSpin.fma(-relativeSpin.dot(axis), axis);
+        }
+        var angular = limit(turnError().mul(4).add(relativeSpin).mul(12), 28);
         if (angular.lengthSquared() > 1e-10) {
             var unit = angular.normalize(new Vector3d());
             double response = inverseInertia(firstPlot, unit) + inverseInertia(secondPlot, unit);
@@ -206,8 +214,15 @@ final class PortCoupling {
     private Vector3d displacement() { return second.worldCenter(secondPlot).sub(first.worldCenter(firstPlot)); }
 
     private Vector3d turnError() {
-        var target = new Quaterniond(firstPlot.logicalPose().orientation()).mul(mountedRotation);
-        var error = new Quaterniond(orientation(secondPlot)).mul(target.conjugate());
+        Quaterniond error;
+        if (wantsRotationLocked()) {
+            var target = new Quaterniond(firstPlot.logicalPose().orientation()).mul(mountedRotation);
+            error = new Quaterniond(orientation(secondPlot)).mul(target.conjugate());
+        } else {
+            var from = firstPlot.logicalPose().transformNormal(firstAxis, new Vector3d());
+            var to = orientation(secondPlot).transform(secondAxis, new Vector3d());
+            error = new Quaterniond().rotationTo(from, to);
+        }
         return new Vector3d(error.x, error.y, error.z).mul(Math.copySign(2, error.w));
     }
 

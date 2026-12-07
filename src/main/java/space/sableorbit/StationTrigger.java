@@ -53,7 +53,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 final class StationTrigger extends BaseEntityBlock implements BlockSubLevelCollisionShape {
     static final int MAX_ACTIONS = 24;
-    static final int MAX_RADIUS = 32;
+    static final int MAX_RADIUS = 256;
     static final int MAX_RULES = 8;
     private static final MapCodec<StationTrigger> CODEC = simpleCodec(StationTrigger::new);
     private static final BooleanProperty POWERED = BlockStateProperties.POWERED;

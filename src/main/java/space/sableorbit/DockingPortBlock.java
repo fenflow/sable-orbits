@@ -5,6 +5,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.block.BlockSubLevelCollisionShape;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -49,7 +50,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-final class DockingPortBlock extends BaseEntityBlock {
+final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCollisionShape {
     static final DirectionProperty FACING = BlockStateProperties.FACING;
     static final BooleanProperty POWERED = BlockStateProperties.POWERED;
     static final IntegerProperty SECTION = IntegerProperty.create("section", 0, 3);
@@ -60,6 +61,7 @@ final class DockingPortBlock extends BaseEntityBlock {
 
     private final int size;
     private final Map<BlockState, VoxelShape> shapes = new IdentityHashMap<>();
+    private final Map<BlockState, VoxelShape> physicsShapes = new IdentityHashMap<>();
 
     DockingPortBlock(int size) {
         this(size, Properties.of().strength(2.5F, 6).requiresCorrectToolForDrops().sound(SoundType.METAL)
@@ -72,14 +74,19 @@ final class DockingPortBlock extends BaseEntityBlock {
         registerDefaultState(defaultBlockState().setValue(FACING, Direction.UP).setValue(POWERED, false)
             .setValue(SECTION, 0).setValue(FOOTPRINT_ROTATION, Rotation.NONE));
         for (var state : stateDefinition.getPossibleStates()) {
-            if (!state.getValue(POWERED)) shapes.put(state, shape(state));
+            if (!state.getValue(POWERED)) {
+                shapes.put(state, shape(state, 0));
+                // Give the mating faces clearance while retaining the rest of each hull's collision.
+                physicsShapes.put(state, shape(state, 1));
+            }
         }
     }
 
-    private VoxelShape shape(BlockState state) {
+    private VoxelShape shape(BlockState state, double inset) {
         var facing = state.getValue(FACING);
         var axis = facing.getAxis();
-        double back = facing.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 0 : 8;
+        double back = facing.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 0 : 8 + inset;
+        double depth = 8 - inset;
         var diagonal = wide() ? sectionOffset(state, 3) : BlockPos.ZERO;
         var offset = wide() ? sectionOffset(state, state.getValue(SECTION)) : BlockPos.ZERO;
         double x = 8 + 8 * diagonal.getX() - 16 * offset.getX();
@@ -89,18 +96,18 @@ final class DockingPortBlock extends BaseEntityBlock {
         double v = axis == Direction.Axis.Z ? y : z;
         double rim = size * .8;
         double corner = rim / Math.sqrt(2);
-        if (!wide()) return portBox(axis, back, u, v, rim, rim);
+        if (!wide()) return portBox(axis, back, depth, u, v, rim, rim);
         // Keep every part of the circle in its own cell and leave the front half free for its mate.
-        return Shapes.or(portBox(axis, back, u, v, rim, corner), portBox(axis, back, u, v, corner, rim));
+        return Shapes.or(portBox(axis, back, depth, u, v, rim, corner), portBox(axis, back, depth, u, v, corner, rim));
     }
 
-    private static VoxelShape portBox(Direction.Axis axis, double back, double u, double v, double width, double height) {
+    private static VoxelShape portBox(Direction.Axis axis, double back, double depth, double u, double v, double width, double height) {
         double u0 = Math.max(0, u - width), u1 = Math.min(16, u + width);
         double v0 = Math.max(0, v - height), v1 = Math.min(16, v + height);
         return switch (axis) {
-            case X -> box(back, u0, v0, back + 8, u1, v1);
-            case Y -> box(u0, back, v0, u1, back + 8, v1);
-            case Z -> box(u0, v0, back, u1, v1, back + 8);
+            case X -> box(back, u0, v0, back + depth, u1, v1);
+            case Y -> box(u0, back, v0, u1, back + depth, v1);
+            case Z -> box(u0, v0, back, u1, v1, back + depth);
         };
     }
 
@@ -151,6 +158,10 @@ final class DockingPortBlock extends BaseEntityBlock {
 
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return shapes.get(state.setValue(POWERED, false));
+    }
+
+    @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) {
+        return physicsShapes.get(state.setValue(POWERED, false));
     }
 
     @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
