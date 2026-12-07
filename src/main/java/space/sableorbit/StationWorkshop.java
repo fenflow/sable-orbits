@@ -142,6 +142,40 @@ final class StationWorkshop {
         return draft.isPresent() ? message(player, "Selection is ready to save or test.") : 0;
     }
 
+    static int placeDraft(ServerPlayer player, ResourceLocation id, BlockPos origin) {
+        if (!StationBuilder.canBuild(player)) return 0;
+        var template = player.serverLevel().getStructureManager().get(id);
+        if (template.isEmpty()) return fail(player, "No structure named " + id + ".");
+        return placeDraft(player, id, template.get(), origin);
+    }
+
+    static int placeDraft(ServerPlayer player, ResourceLocation id, StructureTemplate template, BlockPos origin) {
+        if (!StationBuilder.canBuild(player)) return 0;
+        var size = template.getSize();
+        if (!validSize(size)) {
+            return fail(player, "Choose a structure up to " + MAX_SPAN + " blocks per side and " + MAX_VOLUME + " cells.");
+        }
+        var level = player.serverLevel();
+        var end = origin.offset(size.getX() - 1, size.getY() - 1, size.getZ() - 1);
+        if (!level.isInWorldBounds(origin) || !level.isInWorldBounds(end) || !level.hasChunksAt(origin, end)) {
+            return fail(player, "The entire editing area must be within build height and loaded.");
+        }
+        var error = WorkshopPlacement.place(player, template, origin, end);
+        if (error != null) return fail(player, error);
+        var selection = new CompoundTag();
+        selection.putString("Dimension", level.dimension().location().toString());
+        selection.putLong(cornerKey(false), origin.asLong());
+        selection.putLong(cornerKey(true), end.asLong());
+        player.getPersistentData().put(SELECTION, selection);
+        return message(player, "Loaded " + id + " for editing with both corners selected. Triggers are inactive in this copy.");
+    }
+
+    private static boolean validSize(Vec3i size) {
+        return size.getX() > 0 && size.getY() > 0 && size.getZ() > 0
+            && size.getX() <= MAX_SPAN && size.getY() <= MAX_SPAN && size.getZ() <= MAX_SPAN
+            && (long)size.getX() * size.getY() * size.getZ() <= MAX_VOLUME;
+    }
+
     private static Optional<Draft> capture(ServerPlayer player) {
         var selected = bounds(player);
         if (selected.isEmpty()) {
@@ -153,8 +187,7 @@ final class StationWorkshop {
         var min = new BlockPos(bounds.minX(), bounds.minY(), bounds.minZ());
         var max = new BlockPos(bounds.maxX(), bounds.maxY(), bounds.maxZ());
         var level = player.serverLevel();
-        if (size.getX() > MAX_SPAN || size.getY() > MAX_SPAN || size.getZ() > MAX_SPAN
-                || (long)size.getX() * size.getY() * size.getZ() > MAX_VOLUME) {
+        if (!validSize(size)) {
             fail(player, "Choose a selection up to " + MAX_SPAN + " blocks per side and " + MAX_VOLUME + " cells.");
             return Optional.empty();
         }
@@ -200,13 +233,14 @@ final class StationWorkshop {
             }
             tiles.forEach((pos, tag) -> {
                 int first = errors.size();
+                if (origin != null) WorkshopPlacement.captureLinks(level, origin, pos, tag, blocks);
                 switch (tag.getString("id")) {
                     case "sableorbits:station_trigger" -> {
                         tag.remove("Draft");
                         tag.remove("Runtime");
                         var cell = blocks.get(pos);
                         StationTrigger.validateTemplate(tag, cell.state(), pos, size, errors);
-                        for (var action : StationTrigger.Rule.read(tag).actions()) {
+                        for (var action : StationTrigger.actions(tag)) {
                             var target = pos.offset(StationTrigger.transform(cell.state(), action.offset()));
                             validateAction(level, action, target, blocks, errors);
                         }
@@ -354,7 +388,7 @@ final class StationWorkshop {
                 addLootDraft(level, drafts, ResourceLocation.tryParse(tile.getString("lootTable")));
             }
             if (tile.getString("id").equals("sableorbits:station_trigger")) {
-                for (var action : StationTrigger.Rule.read(tile).actions()) {
+                for (var action : StationTrigger.actions(tile)) {
                     if (action.type() == StationAction.Type.LOOT) {
                         var loot = action.data().getString(StationAction.Field.LOOT.key());
                         addLootDraft(level, drafts, ResourceLocation.tryParse(loot));

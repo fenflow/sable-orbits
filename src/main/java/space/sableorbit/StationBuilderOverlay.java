@@ -22,6 +22,10 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 
 @EventBusSubscriber(modid = "sableorbits", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 final class StationBuilderOverlay {
+    private static final int[][] RADIUS_COLORS = {
+        {50, 205, 255}, {255, 176, 62}, {157, 129, 255}, {77, 232, 142},
+        {255, 110, 146}, {231, 232, 106}, {105, 166, 255}, {236, 160, 236}
+    };
     private static StationBuilder.Overlay state;
 
     private StationBuilderOverlay() {}
@@ -53,7 +57,7 @@ final class StationBuilderOverlay {
         if (data.contains("Mark")) box(camera, BlockPos.of(data.getLong("Mark")), unitBox(), 1, .73f, .16f);
         if (!data.contains("Trigger")) return;
         var trigger = BlockPos.of(data.getLong("Trigger"));
-        float radius = data.getInt("Radius");
+        var radii = data.getIntArray("Radii");
         var links = new ArrayList<Vec3>();
         var center = new Vec3(.5, .5, .5);
         for (long location : data.getLongArray("Targets")) {
@@ -63,12 +67,12 @@ final class StationBuilderOverlay {
         }
         var pose = pose(camera, trigger);
         WorldEffects.submit(pose, LineRenderTypes.lines(2), 2, (matrix, lines) -> {
-            drawRadius(matrix, lines, center, radius);
+            for (int i = 0; i < radii.length; i++) drawRadius(matrix, lines, center, radii[i], RADIUS_COLORS[i % RADIUS_COLORS.length]);
             for (var end : links) line(matrix, lines, center, end, 108, 239, 139, 230);
         });
     }
 
-    private static void drawRadius(PoseStack.Pose pose, VertexConsumer lines, Vec3 center, float radius) {
+    private static void drawRadius(PoseStack.Pose pose, VertexConsumer lines, Vec3 center, float radius, int[] color) {
         int sections = 36;
         for (int i = 0; i < sections; i++) {
             double a = 2 * Math.PI * i / sections;
@@ -77,9 +81,9 @@ final class StationBuilderOverlay {
             double y = radius * Math.sin(a);
             double nextX = radius * Math.cos(b);
             double nextY = radius * Math.sin(b);
-            line(pose, lines, center.add(x, 0, y), center.add(nextX, 0, nextY), 50, 205, 255, 205);
-            line(pose, lines, center.add(x, y, 0), center.add(nextX, nextY, 0), 50, 205, 255, 155);
-            line(pose, lines, center.add(0, x, y), center.add(0, nextX, nextY), 50, 205, 255, 155);
+            line(pose, lines, center.add(x, 0, y), center.add(nextX, 0, nextY), color[0], color[1], color[2], 205);
+            line(pose, lines, center.add(x, y, 0), center.add(nextX, nextY, 0), color[0], color[1], color[2], 155);
+            line(pose, lines, center.add(0, x, y), center.add(0, nextX, nextY), color[0], color[1], color[2], 155);
         }
     }
 

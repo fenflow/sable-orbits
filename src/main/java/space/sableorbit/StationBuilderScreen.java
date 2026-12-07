@@ -12,8 +12,9 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -26,12 +27,23 @@ final class StationBuilderScreen extends Screen {
         Choice(String title, String value) { this(title, value, ItemStack.EMPTY); }
     }
 
+    private record RadiusEditor(CompoundTag settings, List<StationAction> actions) {
+        RadiusEditor(StationTrigger.Rule rule) { this(rule.write(), new ArrayList<>(rule.actions())); }
+
+        StationTrigger.Rule rule() {
+            var fields = StationTrigger.Rule.read(settings);
+            return new StationTrigger.Rule(fields.radius(), fields.lineOfSight(), fields.repeat(), fields.cooldown(), fields.enabled(),
+                List.copyOf(actions));
+        }
+    }
+
     private final StationBuilder.Open packet;
     private final CompoundTag data;
-    private final List<StationAction> actions = new ArrayList<>();
+    private final List<RadiusEditor> radii = new ArrayList<>();
     private final List<ItemStack> reward = new ArrayList<>();
     private final List<Label> labels = new ArrayList<>();
     private int selected;
+    private int radiusIndex;
     private int fieldPage;
     private int left;
     private int top;
@@ -57,7 +69,7 @@ final class StationBuilderScreen extends Screen {
         this.packet = packet;
         data = packet.data().copy();
         exportPreview = exportKey().equals(lastExportPreview);
-        if (packet.editor() == 1) actions.addAll(StationTrigger.Rule.read(data).actions());
+        if (packet.editor() == 1) StationTrigger.readRules(data).forEach(rule -> radii.add(new RadiusEditor(rule)));
         if (packet.editor() == 2 && Minecraft.getInstance().level != null) {
             var registries = Minecraft.getInstance().level.registryAccess();
             for (var item : data.getList("Reward", Tag.TAG_COMPOUND)) {
@@ -90,6 +102,7 @@ final class StationBuilderScreen extends Screen {
         int half = panelWidth / 2 - 16;
         int row = 0;
         for (var mode : StationBuilder.Mode.values()) {
+            if (mode == StationBuilder.Mode.PLACE_DRAFT) continue;
             int x = left + 12 + (row % 2) * (half + 8);
             int y = top + 38 + (row / 2) * 22;
             button(mode.label, x, y, half, () -> {
@@ -102,7 +115,15 @@ final class StationBuilderScreen extends Screen {
         int y = top + 112;
         int nameSize = panelWidth - 24;
         label("Template ID", x, y);
-        input(template, x, y + 11, nameSize, 128, value -> { template = value; lastTemplate = value; exportPreview = false; });
+        input(template, x, y + 11, nameSize - 161, 128, this::setTemplate);
+        button("Browse", x + nameSize - 157, y + 11, 54, this::browseTemplates);
+        button("Place for editing", x + nameSize - 99, y + 11, 99, () -> {
+            var id = ResourceLocation.tryParse(template);
+            if (id == null) { notice("Enter a valid template ID."); return; }
+            data.putString("PlaceTemplate", id.toString());
+            save();
+        }).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+            "Click the face beside the first empty cell. Both selection corners will be set.")));
         int buttonWidth = (panelWidth - 36) / 4;
         y += 36;
         button("Validate", x, y, buttonWidth, () -> command("validate", true));
@@ -138,6 +159,22 @@ final class StationBuilderScreen extends Screen {
         button("Close", left + panelWidth - 55, footer, 43, this::onClose);
     }
 
+    private void setTemplate(String value) {
+        template = value;
+        lastTemplate = value;
+        exportPreview = false;
+    }
+
+    private void browseTemplates() {
+        var entries = data.getList("Templates", Tag.TAG_STRING);
+        var choices = new ArrayList<Choice>();
+        for (int i = 0; i < entries.size(); i++) {
+            var id = entries.getString(i);
+            choices.add(new Choice(id, id));
+        }
+        choose("Saved structures", choices, choice -> setTemplate(choice.value()));
+    }
+
     private String exportKey() { return template + " " + body + " " + kind; }
 
     private void playtest(String kind) {
@@ -161,16 +198,34 @@ final class StationBuilderScreen extends Screen {
     private void trigger() {
         int x = left + 12;
         int y = top + 25;
-        var rule = StationTrigger.Rule.read(data);
+        var section = radii.get(radiusIndex);
+        var values = section.settings();
+        var actions = section.actions();
+        var rule = StationTrigger.Rule.read(values);
+        button("‹", x, y, 20, () -> selectRadius(radiusIndex - 1)).active = radiusIndex > 0;
+        label("Radius " + (radiusIndex + 1) + " / " + radii.size(), x + 25, y + 6);
+        button("›", x + 94, y, 20, () -> selectRadius(radiusIndex + 1)).active = radiusIndex + 1 < radii.size();
+        button("Add radius", x + 118, y, 64, () -> {
+            radii.add(new RadiusEditor(StationTrigger.Rule.read(new CompoundTag())));
+            selectRadius(radii.size() - 1);
+        }).active = radii.size() < StationTrigger.MAX_RULES;
+        button("×", x + 186, y, 20, () -> {
+            radii.remove(radiusIndex);
+            selectRadius(Math.min(radiusIndex, radii.size() - 1));
+        }).active = radii.size() > 1;
+        int right = left + panelWidth - 12;
+        button("Disguise…", right - 72, y, 72, this::chooseDisguise)
+            .setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(disguiseName(data.getCompound("Disguise")))));
+        y += 24;
         label("Radius", x, y + 5);
         input(Integer.toString(rule.radius()), x + 36, y, 32, 2,
-            value -> number(value, n -> data.putInt("Radius", Math.clamp(n, 1, StationTrigger.MAX_RADIUS))));
+            value -> number(value, n -> values.putInt("Radius", Math.clamp(n, 1, StationTrigger.MAX_RADIUS))));
         button(rule.lineOfSight() ? "Sight required" : "Through walls", x + 76, y, 86, () -> {
-            data.putBoolean("LineOfSight", !rule.lineOfSight()); init();
+            values.putBoolean("LineOfSight", !rule.lineOfSight()); init();
         });
         button(rule.repeat().label, x + 168, y, 106, () -> {
             var options = StationTrigger.Repeat.values();
-            data.putString("Repeat", options[(rule.repeat().ordinal() + 1) % options.length].name());
+            values.putString("Repeat", options[(rule.repeat().ordinal() + 1) % options.length].name());
             init();
         });
         y += 23;
@@ -178,12 +233,12 @@ final class StationBuilderScreen extends Screen {
             data.putBoolean("Draft", !data.getBoolean("Draft")); init();
         });
         button(rule.enabled() ? "Starts enabled" : "Starts disabled", x + 109, y, 100, () -> {
-            data.putBoolean("Enabled", !rule.enabled()); init();
+            values.putBoolean("Enabled", !rule.enabled()); init();
         });
         if (rule.repeat() == StationTrigger.Repeat.ENTRY) {
-            label("Cooldown (s)", x + 216, y + 5);
-            input(Integer.toString(rule.cooldown()), x + 284, y, 34, 4,
-                value -> number(value, n -> data.putInt("Cooldown", Math.clamp(n, 0, 3600))));
+            label("Cooldown", x + 214, y + 5);
+            input(Integer.toString(rule.cooldown()), x + 265, y, 29, 4,
+                value -> number(value, n -> values.putInt("Cooldown", Math.clamp(n, 0, 3600))));
         }
         y += 28;
         int column = Math.min(153, panelWidth * 2 / 5);
@@ -200,7 +255,7 @@ final class StationBuilderScreen extends Screen {
             });
         }).active = actions.size() < StationTrigger.MAX_ACTIONS;
         if (actions.isEmpty()) {
-            label("Add an action for this trigger.", x, y + 29);
+            label("Add an action for this radius.", x, y + 29);
             finishButtons();
             return;
         }
@@ -224,7 +279,44 @@ final class StationBuilderScreen extends Screen {
         finishButtons();
     }
 
+    private void selectRadius(int index) {
+        radiusIndex = index;
+        selected = 0;
+        fieldPage = 0;
+        init();
+    }
+
+    private String disguiseName(CompoundTag encoded) {
+        if (encoded.isEmpty() || minecraft.level == null) return "No disguise";
+        var state = NbtUtils.readBlockState(minecraft.level.registryAccess().lookupOrThrow(Registries.BLOCK), encoded);
+        return state.getBlock().getName().getString();
+    }
+
+    private void chooseDisguise() {
+        var choices = new ArrayList<Choice>();
+        choices.add(new Choice("Show the trigger block", "clear"));
+        if (data.contains("MarkedDisguise", Tag.TAG_COMPOUND)) {
+            choices.add(new Choice("Use marked " + disguiseName(data.getCompound("MarkedDisguise")), "marked"));
+        }
+        BuiltInRegistries.BLOCK.entrySet().forEach(entry -> {
+            var block = entry.getValue();
+            if (StationTrigger.canDisguise(block.defaultBlockState())) {
+                choices.add(new Choice(block.getName().getString(), entry.getKey().location().toString(), new ItemStack(block)));
+            }
+        });
+        choose("Choose disguise", choices, choice -> {
+            switch (choice.value()) {
+                case "clear" -> data.remove("Disguise");
+                case "marked" -> data.put("Disguise", data.getCompound("MarkedDisguise").copy());
+                default -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse(choice.value())).ifPresent(block ->
+                    data.put("Disguise", NbtUtils.writeBlockState(block.defaultBlockState())));
+            }
+            data.putBoolean("ChangeDisguise", true);
+        });
+    }
+
     private void move(int delta) {
+        var actions = radii.get(radiusIndex).actions();
         var action = actions.remove(selected);
         selected += delta;
         actions.add(selected, action);
@@ -383,9 +475,7 @@ final class StationBuilderScreen extends Screen {
 
     private void save() {
         if (packet.editor() == 1) {
-            var encoded = new ListTag();
-            for (var action : actions) encoded.add(action.encode());
-            data.put("Actions", encoded);
+            data.merge(StationTrigger.writeRules(radii.stream().map(RadiusEditor::rule).toList()));
         }
         if (packet.editor() == 2 && minecraft.level != null) {
             var registries = minecraft.level.registryAccess();
@@ -398,6 +488,8 @@ final class StationBuilderScreen extends Screen {
         var settings = data.copy();
         settings.remove("AvailableLoot");
         settings.remove("Mark");
+        settings.remove("MarkedDisguise");
+        settings.remove("Templates");
         PacketDistributor.sendToServer(new StationBuilder.Save(packet.token(), settings));
         onClose();
     }

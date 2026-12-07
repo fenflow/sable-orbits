@@ -9,6 +9,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -50,7 +51,8 @@ final class StationBuilder {
 
     enum Mode {
         EDIT("Edit or mark a block"), FIRST("Select first corner"), SECOND("Select second corner"),
-        PROP("Convert a block or multiblock"), ITEM_PROP("Place floating-item salvage"), PILE("Place loot pile");
+        PROP("Convert a block or multiblock"), ITEM_PROP("Place floating-item salvage"), PILE("Place loot pile"),
+        PLACE_DRAFT("Click a face to place the draft");
 
         final String label;
 
@@ -65,6 +67,7 @@ final class StationBuilder {
         UUID editor;
         BlockEntity editing;
         boolean editingLoot;
+        ResourceLocation draftToPlace;
 
         void enter(ServerLevel level) {
             var next = level.dimension().location();
@@ -75,6 +78,7 @@ final class StationBuilder {
             editor = null;
             editing = null;
             editingLoot = false;
+            draftToPlace = null;
             mode = Mode.EDIT;
         }
     }
@@ -126,7 +130,7 @@ final class StationBuilder {
         var pos = context.getClickedPos();
         var level = player.serverLevel();
         var next = pos.relative(context.getClickedFace());
-        if (player.isShiftKeyDown()) {
+        if (player.isShiftKeyDown() && session.mode != Mode.PLACE_DRAFT) {
             setMark(player, session, pos);
             return;
         }
@@ -147,6 +151,15 @@ final class StationBuilder {
                 overlay(player, session);
             }
             case PROP -> placed(player, session, pos, StationSalvage.capture(player, pos, StationSalvage.Reward.EMPTY));
+            case PLACE_DRAFT -> {
+                if (session.draftToPlace != null && StationWorkshop.placeDraft(player, session.draftToPlace, next) != 0) {
+                    session.draftToPlace = null;
+                    session.mode = Mode.EDIT;
+                    session.mark = null;
+                    session.inspected = null;
+                    overlay(player, session);
+                }
+            }
             case ITEM_PROP, PILE -> {
                 var display = player.getOffhandItem();
                 if (display.isEmpty() && session.mode == Mode.ITEM_PROP) {
@@ -182,12 +195,26 @@ final class StationBuilder {
         var data = new CompoundTag();
         if (tile instanceof StationTrigger.Tile trigger) {
             session.inspected = trigger.getBlockPos();
-            data = trigger.rule().write();
+            data = StationTrigger.writeRules(trigger.rules());
             data.putBoolean("Draft", trigger.draft());
+            var disguise = trigger.disguise();
+            if (disguise != null) data.put("Disguise", NbtUtils.writeBlockState(disguise));
+            if (session.mark != null && player.serverLevel().hasChunkAt(session.mark)) {
+                var marked = player.serverLevel().getBlockState(session.mark);
+                if (StationTrigger.canDisguise(marked)) data.put("MarkedDisguise", NbtUtils.writeBlockState(marked));
+            }
             overlay(player, session);
         } else if (tile instanceof StationSalvage.Tile salvage) {
             saveReward(data, salvage.reward(), player.registryAccess());
             if (!salvage.display().isEmpty()) data.put("Display", salvage.display().save(player.registryAccess()));
+        }
+        if (tile == null) {
+            var templates = new ListTag();
+            try (var ids = player.serverLevel().getStructureManager().listTemplates()) {
+                ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)
+                    .forEach(id -> templates.add(StringTag.valueOf(id)));
+            }
+            data.put("Templates", templates);
         }
         if (tile != null) data.put("AvailableLoot", availableLoot(player.serverLevel()));
         if (tile != null && session.mark != null && sameFrame(player.serverLevel(), tile.getBlockPos(), session.mark)) {
@@ -211,12 +238,12 @@ final class StationBuilder {
         if (session.inspected != null && player.serverLevel().hasChunkAt(session.inspected)
             && player.serverLevel().getBlockEntity(session.inspected) instanceof StationTrigger.Tile trigger) {
             data.putLong("Trigger", session.inspected.asLong());
-            data.putInt("Radius", trigger.rule().radius());
-            var targets = new java.util.ArrayList<Long>();
-            for (var action : trigger.rule().actions()) if (action.data().contains("target")) {
-                targets.add(session.inspected.offset(StationTrigger.transform(trigger.getBlockState(), StationTrigger.readOffset(action.data()))).asLong());
+            data.putIntArray("Radii", trigger.rules().stream().mapToInt(StationTrigger.Rule::radius).distinct().toArray());
+            var targets = new java.util.LinkedHashSet<Long>();
+            for (var rule : trigger.rules()) for (var action : rule.actions()) if (action.data().contains("target")) {
+                targets.add(session.inspected.offset(StationTrigger.transform(trigger.getBlockState(), action.offset())).asLong());
             }
-            data.putLongArray("Targets", targets);
+            data.putLongArray("Targets", java.util.List.copyOf(targets));
         }
         PacketDistributor.sendToPlayer(player, new Overlay(session.dimension, data));
     }
@@ -255,7 +282,19 @@ final class StationBuilder {
                 openLoot(player, session, null);
                 return;
             }
-            for (var mode : Mode.values()) if (mode.name().equals(packet.data().getString("Mode"))) {
+            if (packet.data().contains("PlaceTemplate", Tag.TAG_STRING)) {
+                var id = ResourceLocation.tryParse(packet.data().getString("PlaceTemplate"));
+                if (id == null || player.serverLevel().getStructureManager().get(id).isEmpty()) {
+                    player.sendSystemMessage(Component.literal("No saved structure with that template ID."));
+                    return;
+                }
+                session.draftToPlace = id;
+                session.mode = Mode.PLACE_DRAFT;
+                player.displayClientMessage(Component.literal(Mode.PLACE_DRAFT.label + " " + id), true);
+                return;
+            }
+            for (var mode : Mode.values()) if (mode != Mode.PLACE_DRAFT && mode.name().equals(packet.data().getString("Mode"))) {
+                session.draftToPlace = null;
                 session.mode = mode;
                 player.displayClientMessage(Component.literal(mode.label), true);
                 break;
@@ -270,16 +309,25 @@ final class StationBuilder {
             return;
         }
         if (tile instanceof StationTrigger.Tile trigger) {
-            var rule = StationTrigger.Rule.read(packet.data());
-            for (var action : rule.actions()) if (action.data().contains("target")) {
-                var target = StationTrigger.readOffset(action.data());
-                if (target.distManhattan(BlockPos.ZERO) > 512 || !sameFrame(level, pos,
+            var rules = StationTrigger.readRules(packet.data());
+            for (var rule : rules) for (var action : rule.actions()) if (action.data().contains("target")) {
+                var target = action.offset();
+                long reach = Math.abs((long)target.getX()) + Math.abs((long)target.getY()) + Math.abs((long)target.getZ());
+                if (reach > 512 || !sameFrame(level, pos,
                     pos.offset(StationTrigger.transform(trigger.getBlockState(), target)))) {
                     player.sendSystemMessage(Component.literal("An action target must be within this structure's coordinate frame."));
                     return;
                 }
             }
-            trigger.configure(rule, packet.data().getBoolean("Draft"));
+            if (packet.data().getBoolean("ChangeDisguise")) {
+                var disguise = packet.data().contains("Disguise", Tag.TAG_COMPOUND)
+                    ? NbtUtils.readBlockState(player.registryAccess().lookupOrThrow(Registries.BLOCK), packet.data().getCompound("Disguise")) : null;
+                if (!trigger.setDisguise(disguise)) {
+                    player.sendSystemMessage(Component.literal("Choose a model block without a block entity or fluid as a disguise."));
+                    return;
+                }
+            }
+            trigger.configure(rules, packet.data().getBoolean("Draft"));
         } else if (tile instanceof StationSalvage.Tile salvage) {
             salvage.configure(loadReward(packet.data(), player.registryAccess()),
                 ItemStack.parseOptional(player.registryAccess(), packet.data().getCompound("Display")));

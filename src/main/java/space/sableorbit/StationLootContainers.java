@@ -58,6 +58,18 @@ public final class StationLootContainers {
         return true;
     }
 
+    static void restoreDraftBinding(ServerLevel level, CompoundTag tile) {
+        var name = tile.getString(RandomizableContainer.LOOT_TABLE_TAG);
+        if (name.isEmpty()) return;
+        var id = ResourceLocation.tryParse(name);
+        if (id == null || !StationLootTables.hasDraft(level, id)) return;
+        var data = tile.getCompound("NeoForgeData");
+        data.putString(VANILLA_DRAFT, name);
+        tile.put("NeoForgeData", data);
+        tile.remove(RandomizableContainer.LOOT_TABLE_TAG);
+        tile.remove("LootTableSeed");
+    }
+
     private static ResourceLocation draftTable(CompoundTag data) {
         var table = data.getString(VANILLA_DRAFT);
         return table.isEmpty() ? null : ResourceLocation.tryParse(table);

@@ -28,7 +28,9 @@ Server operators can trigger the same events with `/sableorbits station event lo
 
 In Creative with operator permissions, take a **Station Builder Wand** and a **Proximity Trigger** from Tools and Utilities. Use the wand in the air to open the workshop. Select two corners around the build. **Validate** lists problems to fix before testing or exporting.
 
-Use the wand on a trigger to set its radius, line of sight, and repeat rule. Add actions in the order they should run. Sneak-use the wand on a target block, reopen the trigger, then select **Use marked block** in the action. A trigger in **Draft inactive** runs when placed as a wreck or in a playtest. **Starts disabled** lets a second trigger enable it later.
+Use the wand on a trigger to set its radius, line of sight, and repeat rule. Add actions in the order they should run. Choose **Add radius** for a separate action sequence. For example, a larger radius can announce a warning and a smaller radius can start a countdown. Sneak-use the wand on a target block, reopen the trigger, then select **Use marked block** in the action. A trigger in **Draft inactive** runs when placed as a wreck or in a playtest. **Starts disabled** lets a second trigger enable the radii configured to start disabled.
+
+Choose **Disguise** to make the trigger look and mine like an ordinary building block and use that block's loot table. Sneak-use the wand on a block before opening the trigger to copy the exact placed state, such as a stair's facing. The wand can still open the trigger editor while the disguise is active.
 
 To drop an HBM item with its native effects, choose **Drop item (native behavior)** and pick the item, count, and target. **NTM Space sky trait** can use the current orbiting body or a body you select. A playtest reports which body and event the action resolves to. Live wrecks apply the selected trait.
 
@@ -41,6 +43,8 @@ Choose **Loot tables** in the workshop, or use the wand directly on an empty che
 **Sample** shows how often each item appeared, total items, and how many samples were empty. Pick a time and weather scenario to check a draft in different conditions. **Save draft** stores the table, and **Assign table** binds it to the container you clicked. An authored table can also supply salvage, loot piles, or a **Drop loot** action.
 
 ## Test and export
+
+To edit a saved structure, choose it with **Browse** or enter its template ID. Choose **Place for editing**, then use the wand on the face next to the first empty cell. The structure's bounding box becomes your new selection. Its triggers start in **Draft inactive**. Use **Save draft** to save the selection. Choose a new ID when saving a copy of a datapack template.
 
 **Test moving** spawns the selected build as a private, moving derelict. **Test falling** places it in the fallen-wreck range as it would appear after impact. Hold Shift when choosing either button to test the draft ID entered in the workshop. **Reset test** starts a fresh copy, and **Leave test** returns you to the build area.
 

@@ -4,9 +4,9 @@
   "compatibilityLevel": "JAVA_21",
   "client": ["PlacementOutlineAccess", "AttitudeTurnMixin", "AttitudeCameraMixin", "AttitudeModelMixin", "AttitudeDebugMixin", "AttitudeDeckYawMixin", "AttitudePickMixin", "DeckObjectRenderMixin",
     "MapSkyAccess", "MapCelestialsAccess", "RendezvousSkyMixin", "EvaInputMixin", "EvaSwimModelMixin", "EquipmentKeyMixin", "EquipmentOptionsMixin",
-    "ParticleMotionMixin","ParticleDriftMixin","ParticleEmitterMixin", "StationExhaustMixin", "DeckCollisionMixin", "InterpolatorAccess", "EvaPositionMixin", "EvaSendMixin", "StaffLocksMixin", "OrbitCloudMixin", "OrbitHorizonMixin","BerthRenderMixin","DockPickMixin","DockDebugMixin"],
+    "ParticleMotionMixin","ParticleDriftMixin","ParticleEmitterMixin", "StationExhaustMixin", "DeckCollisionMixin", "InterpolatorAccess", "EvaPositionMixin", "EvaSendMixin", "StaffLocksMixin", "OrbitCloudMixin", "OrbitHorizonMixin","BerthRenderMixin","DockPickMixin","DockDebugMixin", "TriggerDisguiseBreakingMixin"],
   "mixins": [
-    "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess", "WorkshopVanillaLootMixin", "WorkshopCrateLootMixin",
+    "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess", "WorkshopVanillaLootMixin", "WorkshopCrateLootMixin", "TriggerDisguiseHardnessMixin",
     "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "AttitudeMovementMixin",
     "BodyGeometryMixin", "BodyCollisionMixin", "DeckTravelMixin", "DeckMoveControlMixin", "DeckNavigationMixin", "DeckPathBoundsMixin", "DeckBoatMixin", "SeatDismountMixin",
     "OrbitEntityMixin", "ServerAccess", "OrbitLevelLookupMixin", "ParkingUnloadsMixin", "VoidTerrainMixin", "StationAddressMixin", "EvaFrictionMixin", "EvaPlayerMixin", "EvaPacketMixin",
