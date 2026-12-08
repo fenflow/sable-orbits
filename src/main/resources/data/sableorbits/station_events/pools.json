@@ -3,12 +3,144 @@
     "orbital": [
       "sableorbits:stations/earth_loose_station_1",
       "sableorbits:stations/earth_loose_station_2",
-      "sableorbits:stations/earth_loose_station_3"
+      "sableorbits:stations/earth_loose_station_3",
+      "sableorbits:ufo",
+      {
+        "assembly": "sableorbits:bombazon_warehouse"
+      },
+      "sableorbits:relay_sattelite",
+      {
+        "assembly": "sableorbits:ice_cream_station"
+      }
     ],
     "falling": [
       "sableorbits:stations/earth_fallen_station_1",
       "sableorbits:stations/earth_fallen_station_2",
       "sableorbits:stations/earth_fallen_station_3"
+    ]
+  },
+  "duna": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:tether_launcher"
+      },
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:eve_hub"
+      },
+      "sableorbits:ufo",
+      "sableorbits:relay_sattelite"
+    ]
+  },
+  "moho": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:eve_hub"
+      },
+      {
+        "assembly": "sableorbits:tether_launcher"
+      },
+      "sableorbits:relay_sattelite",
+      {
+        "assembly": "sableorbits:worm"
+      }
+    ]
+  },
+  "eve": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:eve_hub"
+      },
+      {
+        "assembly": "sableorbits:tether_launcher"
+      },
+      "sableorbits:relay_sattelite"
+    ]
+  },
+  "dres": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:eve_hub"
+      },
+      {
+        "assembly": "sableorbits:tether_launcher"
+      },
+      "sableorbits:relay_sattelite",
+      {
+        "assembly": "sableorbits:worm"
+      }
+    ]
+  },
+  "mun": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:bombazon_warehouse"
+      },
+      "sableorbits:ufo",
+      "sableorbits:relay_sattelite",
+      {
+        "assembly": "sableorbits:ice_cream_station"
+      }
+    ]
+  },
+  "minmus": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:bombazon_warehouse"
+      },
+      "sableorbits:ufo",
+      "sableorbits:relay_sattelite",
+      {
+        "assembly": "sableorbits:ice_cream_station"
+      }
+    ]
+  },
+  "ike": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:eve_hub"
+      }
+    ]
+  },
+  "laythe": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      "sableorbits:relay_sattelite",
+      {
+        "assembly": "sableorbits:worm"
+      }
+    ]
+  },
+  "tekto": {
+    "orbital": [
+      {
+        "assembly": "sableorbits:bobmazon_beacon"
+      },
+      {
+        "assembly": "sableorbits:worm"
+      }
     ]
   }
 }
