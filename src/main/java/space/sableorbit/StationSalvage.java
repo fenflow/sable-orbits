@@ -273,7 +273,7 @@ final class StationSalvage {
         return null;
     }
 
-    private static boolean canEdit(ServerPlayer builder, BlockPos pos) {
+    static boolean canEdit(ServerPlayer builder, BlockPos pos) {
         return builder.isCreative() && builder.hasPermissions(2) && canAlter(builder.serverLevel(), pos, builder);
     }
 

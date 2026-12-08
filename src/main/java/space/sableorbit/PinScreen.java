@@ -15,13 +15,11 @@ final class PinScreen extends AbstractContainerScreen<PinMenu> {
     private Button accessButton;
     private final boolean setup;
     private final boolean manage;
-    private final boolean unlock;
 
     PinScreen(PinMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         setup = title.getString().equals(PinMenu.SETUP);
         manage = title.getString().equals(PinMenu.MANAGE);
-        unlock = title.getString().equals(PinMenu.UNLOCK);
         imageWidth = 290;
         imageHeight = manage ? 172 : 114;
     }
@@ -44,11 +42,11 @@ final class PinScreen extends AbstractContainerScreen<PinMenu> {
             stationName.setResponder(name -> rename.active = PinMenu.validName(name));
             accessButton = addRenderableWidget(Button.builder(Component.empty(), b ->
                 minecraft.gameMode.handleInventoryButtonClick(menu.containerId, menu.publicSetting() == 1 ? 1 : 0))
-                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Let other ships rendezvous without entering a PIN. Visitors still need the PIN to use a computer.")))
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Let visiting ships rendezvous without entering a PIN.")))
                 .bounds(leftPos + (imageWidth-170)/2, topPos + 121, 170, 20).build());
             updatePublicSetting();
         }
-        var submit = addRenderableWidget(Button.builder(Component.literal(manage ? "Save PIN" : setup ? "Set PIN" : unlock ? "Unlock" : "Rendezvous"), b -> submit())
+        var submit = addRenderableWidget(Button.builder(Component.literal(manage ? "Save PIN" : setup ? "Set PIN" : "Rendezvous"), b -> submit())
             .bounds(leftPos + (manage ? 142 : (imageWidth-104)/2), topPos + (manage ? 92 : imageHeight-29), 104, 20).build());
         submit.active = false;
         digits.setResponder(value -> submit.active = StationAccess.validPin(value));
@@ -88,16 +86,17 @@ final class PinScreen extends AbstractContainerScreen<PinMenu> {
 
     @Override protected void renderLabels(GuiGraphics g, int x, int y) {
         g.drawCenteredString(font, title, imageWidth/2, 9, 0xffeef4f6);
-        if (setup) g.drawCenteredString(font, "Visitors use this PIN for your computer and private visits.", imageWidth/2, 53, 0xffbacbd6);
+        if (setup) g.drawCenteredString(font, "Set a rendezvous PIN to keep the station in orbit.", imageWidth/2, 53, 0xffbacbd6);
         if (manage) {
             g.drawString(font, "Station name", 16, 30, 0xffbacbd6, false);
             var current = menu.displayedPin();
             if (menu.legacyPin()) g.drawCenteredString(font, "Earlier PIN is active. Set a new PIN to view it.", imageWidth/2, 77, 0xffbacbd6);
             else if (!current.isEmpty()) g.drawCenteredString(font, "Current PIN   " + current, imageWidth/2, 77, 0xffbacbd6);
+            else g.drawCenteredString(font, "No rendezvous PIN set.", imageWidth/2, 77, 0xffbacbd6);
         }
         String message = switch (menu.error()) {
             case 1 -> "Enter exactly four digits.";
-            case 2 -> unlock ? "Incorrect station PIN." : "Incorrect rendezvous PIN.";
+            case 2 -> "Incorrect rendezvous PIN.";
             case 3 -> "Station access has changed.";
             case 4 -> "Wait a second before trying again.";
             case 5 -> "Station name saved.";

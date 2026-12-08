@@ -101,7 +101,7 @@ final class StationStructures implements ResourceManagerReloadListener {
     }
 
     static JsonElement exportPool(JsonElement previous, Predicate<ResourceLocation> inExport, Predicate<ResourceLocation> assemblyInExport,
-                                  String body, Kind kind, ResourceLocation addition, boolean assembly) {
+                                  List<String> bodies, Kind kind, ResourceLocation addition, boolean assembly) {
         if (assembly && kind == Kind.FALLING) throw new IllegalArgumentException("Assemblies are orbital events.");
         var merged = new LinkedHashMap<>(pools);
         if (previous != null) {
@@ -112,10 +112,12 @@ final class StationStructures implements ResourceManagerReloadListener {
                     append(existing.falling(), pool.falling().stream().filter(inExport).toList())));
             });
         }
-        var existing = merged.getOrDefault(body, new Pool(List.of(), List.of()));
-        merged.put(body, kind == Kind.ORBITAL
-            ? new Pool(append(existing.orbital(), List.of(new OrbitalEntry(addition, assembly))), existing.falling())
-            : new Pool(existing.orbital(), append(existing.falling(), List.of(addition))));
+        for (var body : bodies) {
+            var existing = merged.getOrDefault(body, new Pool(List.of(), List.of()));
+            merged.put(body, kind == Kind.ORBITAL
+                ? new Pool(append(existing.orbital(), List.of(new OrbitalEntry(addition, assembly))), existing.falling())
+                : new Pool(existing.orbital(), append(existing.falling(), List.of(addition))));
+        }
         return CODEC.encodeStart(JsonOps.INSTANCE, merged).getOrThrow();
     }
 

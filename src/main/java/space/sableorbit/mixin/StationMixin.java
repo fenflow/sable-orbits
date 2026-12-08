@@ -75,6 +75,10 @@ abstract class StationMixin implements OrbitSunlight.EclipseClock {
                       @Share("departure") LocalRef<DockedTravel.Plan> departure) {
         if (!(level instanceof ServerLevel server)) return;
         var station = (OrbitalStation)(Object)this;
+        if (EmergencyLandingQueue.reservesAddress(server.getServer(), station.dX, station.dZ)) {
+            ci.cancel();
+            return;
+        }
         if (!OrbitSpaces.isolated(server)) {
             if (Docking.addressed(server.getServer(), station.dX * 1024, station.dZ * 1024) != null) ci.cancel();
             return;
@@ -96,6 +100,10 @@ abstract class StationMixin implements OrbitSunlight.EclipseClock {
         if (allowed) excludedBurns.forEach(Propulsion::endBurn);
         return allowed;
     }
+    @Inject(method="addStation", at=@At("HEAD"), cancellable=true)
+    private static void preserveQueuedStation(MinecraftServer server, int x, int z, Body body, CallbackInfo ci) {
+        if (EmergencyLandingQueue.reservesAddress(server, x, z)) ci.cancel();
+    }
     @Inject(method="addStation", at=@At("RETURN"))
     private static void deploy(MinecraftServer server,int x,int z,com.ntmspace.world.SolarSystem.Body body,CallbackInfo ci) {
         var orbit = server.getLevel(Orbit.ORBIT);
@@ -103,7 +111,8 @@ abstract class StationMixin implements OrbitSunlight.EclipseClock {
     }
     @Inject(method="spawn", at=@At("HEAD"), cancellable=true)
     private static void existing(ServerLevel level,int x,int z,CallbackInfo ci) {
-        if (Docking.addressed(level.getServer(),x,z) != null || Hooks.waitForLegacySpawn(level,x,z)) ci.cancel();
+        if (EmergencyLandingQueue.reservesAddress(level.getServer(), OrbitalStation.gridOf(x), OrbitalStation.gridOf(z))
+                || Docking.addressed(level.getServer(),x,z) != null || Hooks.waitForLegacySpawn(level,x,z)) ci.cancel();
     }
     @Inject(method="spawn", at=@At("RETURN"))
     private static void assemble(ServerLevel level, int x, int z, CallbackInfo ci) { Hooks.regular(level,x,z); }

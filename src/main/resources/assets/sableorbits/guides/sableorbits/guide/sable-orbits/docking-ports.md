@@ -9,9 +9,9 @@ item_ids:
   - sableorbits:docking_port_20
 ---
 
-# Ship Docking Ports
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+# Ship Docking Ports
 
 Docking ports latch two physical Sable hulls, or one moving hull to a port mounted on terrain. This lets you build a station from separate modules and couple ships after [rendezvous](rendezvous.md).
 

@@ -9,26 +9,59 @@ item_ids:
 
 # Automatic Crafting Table
 
-The Automatic Crafting Table uses HE to repeat a crafting-table recipe. The template grid defines the recipe and the production grid supplies ingredients.
+| Automatic Crafting Table |  |
+| --- | --- |
+| <WikiCellImage item="hbm:machine_autocrafter" /> |  |
+| Information |  |
+| Category | Utility |
+| Dimensions | 1x1x1 |
+| Consumption | **100 HEs per operation** |
+| Progression Tier | [Earlygame](https://nucleartech.wiki/wiki/Earlygame) |
+| Relative Effort | Low |
 
-![Automatic Crafting Table](../figures/block_automatic_crafting_table.png)
+The **Automatic Crafting Table** is a cheap, powered machine that performs crafting operations automatically.
 
 ## Crafting
 
-The workbench recipe takes four Steel Plates, two Vacuum Tubes, two Motors, and one Crafting Table.
-
-<Recipe id="hbm:machine_autocrafter" fallbackText="" />
+<Recipe id="hbm:machine_autocrafter" />
 
 ## Usage
 
-1. Connect HE and open the machine. Lay out the intended recipe in the colored template grid. Check its preview to verify the grid shape and ingredient variants.
-2. Add working ingredients to the second grid or feed them through [automation](automation.md). Ingredients in that grid are consumed. The product goes to the working output slot.
-3. Connect extraction to the output. If production stops, check power, the output slot, and whether the working input matches the recipe, including any item variant or condition.
+The recipe is set by placing ingredients into the blue crafting grid according to the desired recipe. When items are input by inserted funnels or other [automation](automation.md), they go into the gray crafting grid and will be consumed, with the product appearing in the gray output slot. It consumes 100 [HE](power.md) per operation, and performs one operation per tick. For 3x3 and 2x2 crafts where the ingredients are all the same item, see the [combinator funnel](combinator-funnel.md).
 
-In the original wiki version, the machine costs 100 HE per craft and can perform a craft every tick when fully supplied. Automatic input limits have changed between NTM versions. Check the slot capacity shown by Continuum before sizing an input line.
+## History
 
-For simple square recipes using the same item in every slot, see the [Combinator Funnel](combinator-funnel.md).
+- [1.0.27\_X5425](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27_X5425)
 
-[HBM's Nuclear Tech Wiki — Automatic Crafting Table](https://nucleartech.wiki/wiki/Automatic_Crafting_Table)
+  - Now correctly supports [RBMK](rbmk.md) fuel of one type of any depletion level, yielding the correct recycling pellets.
 
-Wiki image credits · [Automatic Crafting Table, uploaded by IdkAName](https://nucleartech.wiki/wiki/File:Block_Automatic_Crafting_Table.png)
+- [1.0.27\_X5313](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27_X5313)
+
+  - [Pneumatic tubes](automation.md) now have a special case when supplying automatic crafting tables, they will only send single items since larger stacks are not accepted.
+
+- [1.0.27\_X5771](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27_X5771)
+
+  - Inputs are now limited to 4 items per slot.
+  - Now can receive stacked items again if they do not exceed the 4 item threshold (except for items with containers).
+
+- [1.0.27\_X5027](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27_X5027)
+
+  - Now no longer accepts stacks with a stack size higher than 1 via [automation](automation.md). Items will still accumulate and form stacks inside the it, however inserters/hoppers may not transfer larger stacks in a single operation.
+
+- [1.0.27\_X4980](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27_X4980)
+
+  - Now uses [vacuum tubes](electronics.md) instead of [microchips](electronics.md).
+
+- [1.0.27X4251](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/MEMEPACK-9) MEMEPACK-9
+
+  - Introduced.
+
+## Wiki attribution
+
+[Automatic Crafting Table](https://nucleartech.wiki/wiki/Automatic_Crafting_Table) · [Revision 24898](https://nucleartech.wiki/w/index.php?oldid=24898) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Automatic_Crafting_Table&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Block Automatic Crafting Table.png](https://nucleartech.wiki/wiki/File:Block_Automatic_Crafting_Table.png) · IdkAName · CC BY-SA 4.0

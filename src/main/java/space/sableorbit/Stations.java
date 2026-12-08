@@ -87,9 +87,10 @@ final class Stations {
         } else if (Orbit.levelOf(Orbit.bodyOf(level)).equals(level.dimension())) {
             var visited = new HashSet<ServerSubLevel>();
             for (var part : loaded(level)) {
-                if (part.isRemoved()) continue;
+                if (part.isRemoved() || BlackHoleFractures.freshFragment(part)) continue;
                 if (level.getGameTime() % 20 == 0 && part.getUserDataTag() != null && part.getUserDataTag().contains("sableorbits_landed"))
                     StationMachines.restore(part);
+                if (EmergencyDescent.tick(part)) continue;
                 if (part.logicalPose().position().y < 2000 || visited.contains(part)) continue;
                 var parts = Flight.group(part);
                 visited.addAll(parts);
@@ -168,6 +169,10 @@ final class Stations {
         var station = nativeStation(root);
         if (station == null) return;
         var parts = checks.parts(root);
+        if (EmergencyLandingQueue.pending(root)) {
+            if (land(root, parts, Flight.crew(parts), 0, 0, true)) checks.invalidateTopology();
+            return;
+        }
         for (var part : parts) {
             if (!info(part).hasUUID("root")) {
                 set(part, tag.copy());
@@ -184,26 +189,35 @@ final class Stations {
         if (equipped && (!tag.contains(StationAccess.KEY) || !tag.getCompound(StationAccess.KEY).hasUUID("owner") && tag.hasUUID("owner")))
             StationAccess.adoptComputer(root, parts);
         if (equipped && StationAccess.configured(tag.getCompound(StationAccess.KEY))) {
-            tag.remove("decay");
+            if (tag.contains("decay")) {
+                tag.remove("decay");
+                Rendezvous.saveRoot(root);
+            }
         } else if (!tag.contains("expires") && !tag.contains(LooseStations.EXPIRES)) {
-            int elapsed = Math.min(300, tag.getInt("decay") + 1);
-            tag.putInt("decay", elapsed);
+            int elapsed = tag.getInt("decay");
+            if (elapsed < EmergencyDescent.COUNTDOWN) {
+                tag.putInt("decay", ++elapsed);
+                Rendezvous.saveRoot(root);
+            }
             for (var player : crew) warnDecay(player, tag, equipped);
-            if (elapsed == 300 && emergencyLand(root)) checks.invalidateTopology();
+            if (elapsed >= EmergencyDescent.COUNTDOWN && station.state == OrbitalStation.StationState.ORBIT
+                    && !DockedTravel.active(root)) {
+                if (crew.isEmpty()) {
+                    EmergencyLandingQueue.mark(root);
+                    checks.invalidateTopology();
+                }
+                if (land(root, parts, crew, 0, 0, true)) checks.invalidateTopology();
+            }
         }
-        if (!root.isRemoved()) Rendezvous.checkDistance(root, checks);
+        if (!root.isRemoved() && !EmergencyLandingQueue.pending(root)) Rendezvous.checkDistance(root, checks);
     }
 
     static void warnDecay(ServerPlayer player, CompoundTag tag, boolean equipped) {
-        int seconds = Math.max(0, 300 - tag.getInt("decay"));
-        String reason = equipped ? "Computer doesn't have a PIN-code" : "No orbital station computer";
-        String message = "%s, station will fall down in %d:%02d".formatted(reason, seconds / 60, seconds % 60);
+        int seconds = Math.max(0, EmergencyDescent.COUNTDOWN - tag.getInt("decay"));
+        String reason = equipped ? "Station computer has no PIN" : "No station computer";
+        String message = seconds == 0 ? reason + ". Emergency descent triggered."
+            : "%s. Emergency descent in %d:%02d.".formatted(reason, seconds / 60, seconds % 60);
         GolemNetwork.sendToPlayer(player, PlayerInformPayload.CODEC, PlayerInformPayload.of(7342, 1200, ChatFormatting.YELLOW, message));
-    }
-
-    private static boolean emergencyLand(ServerSubLevel root) {
-        var tag = info(root);
-        return land(root, tag.getDouble("launchX"), tag.getDouble("launchZ"), true);
     }
 
     static List<Propulsion> refreshEquipment(OrbitalStation station, List<ServerSubLevel> parts) {
@@ -226,14 +240,15 @@ final class Stations {
         return excludedBurns;
     }
     static boolean land(ServerSubLevel root, double x, double z) {
-        return land(root, x, z, false);
+        return land(root, null, List.of(), x, z, false);
     }
 
-    private static boolean land(ServerSubLevel root, double x, double z, boolean emergency) {
+    private static boolean land(ServerSubLevel root, List<ServerSubLevel> group, List<ServerPlayer> crew,
+                                double x, double z, boolean emergency) {
         var station = nativeStation(root);
         if (station == null || root.isRemoved() || root(root) != root || info(root).contains(LooseStations.EXPIRES)
                 || DockedTravel.active(root)
-                || (!emergency && Rendezvous.linked(info(root)))
+                || (!emergency && (EmergencyLandingQueue.pending(root) || Rendezvous.linked(info(root))))
                 || station.state != OrbitalStation.StationState.ORBIT || !Orbit.isLandable(station.orbiting)) return false;
         var origin = root.getLevel();
         var container = SubLevelContainer.getContainer(origin);
@@ -241,16 +256,22 @@ final class Stations {
         var target = origin.getServer().getLevel(Orbit.levelOf(station.orbiting));
         if (target == null) return false;
         var p = root.logicalPose().position();
-        var parts = Flight.transfer(Flight.group(root), target, new Vec3(x - p.x, 800 - p.y, z - p.z));
+        if (group == null) group = Flight.group(root);
+        var descent = emergency ? EmergencyDescent.plan(target, group, !crew.isEmpty()) : null;
+        if (emergency && descent == null) return false;
+        var offset = descent == null ? new Vec3(x - p.x, 800 - p.y, z - p.z) : descent.offset();
+        var parts = Flight.transfer(group, target, offset, crew);
         if (parts.isEmpty()) return false;
         OrbitHazards.clear(origin);
         for (var part : parts) {
             var previous = info(part);
             var landed = previous.copy();
             for (var field : List.of("host", "guests", "publicVisit", "hostLeave", "guestLeave", "decay")) landed.remove(field);
+            EmergencyLandingQueue.clearLandingTag(landed);
             part.getUserDataTag().put("sableorbits_landed",landed);
             part.getUserDataTag().remove("sableorbits");
         }
+        if (descent != null) EmergencyDescent.begin(parts, descent.velocity(), crew);
         if (emergency) StationLife.repairVisits(root.getLevel());
         StationLife.reserve(target.getServer(),root.getUniqueId(),station);
         StationLife.deregister(StationData.get(target.getServer()),station);

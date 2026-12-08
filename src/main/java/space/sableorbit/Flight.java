@@ -1,6 +1,7 @@
 package space.sableorbit;
 
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -8,6 +9,7 @@ import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.ryanhcode.sable.util.SableNBTUtils;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -22,7 +24,7 @@ import java.util.function.Consumer;
 
 final class Flight {
     private record Arrival(UUID part, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension,
-                           Vec3 feet, int expires) {}
+                           Vec3 feet, int expires, boolean emergencyDescent) {}
     private static final Map<ServerPlayer,Arrival> arrivals = new WeakHashMap<>();
 
     private record PlayerPosition(Vec3 position, Vec3 velocity, float yaw, float pitch, float fallDistance,
@@ -61,21 +63,41 @@ final class Flight {
                 continue;
             }
             var container = SubLevelContainer.getContainer(level);
-            if (container == null || !(container.getSubLevel(arrival.part()) instanceof ServerSubLevel part)) {
+            if (container == null || !(container.getSubLevel(arrival.part()) instanceof ServerSubLevel part) || part.isRemoved()) {
                 arrivals.remove(player);
                 continue;
             }
             var local = part.logicalPose().transformPositionInverse(player.position());
             var feet = arrival.feet();
-            if (Math.hypot(local.x-feet.x,local.z-feet.z) > 0.9 || local.y > feet.y+0.6) {
+            boolean aboveDeck = local.y > feet.y + 0.6;
+            if (Math.hypot(local.x-feet.x,local.z-feet.z) > 0.9 || aboveDeck && !arrival.emergencyDescent()) {
                 arrivals.remove(player);
-            } else if (local.y < feet.y-0.08) {
+            } else if (local.y < feet.y-0.08 || aboveDeck) {
                 var dest = part.logicalPose().transformPosition(feet);
                 player.connection.teleport(dest.x,dest.y+0.01,dest.z,player.getYRot(),player.getXRot());
-                player.setDeltaMovement(Vec3.ZERO);
                 player.fallDistance = 0;
+                if (arrival.emergencyDescent()) {
+                    var body = RigidBodyHandle.of(part);
+                    var velocity = body == null || !body.isValid() ? new Vector3d() : body.getLinearVelocity();
+                    sendDeckMotion(player, new Vec3(velocity.x() / 20, velocity.y() / 20, velocity.z() / 20));
+                } else player.setDeltaMovement(Vec3.ZERO);
             }
         }
+    }
+
+    static void beginDescent(ServerPlayer player, Vec3 initialDeckMotion) {
+        var arrival = arrivals.get(player);
+        if (arrival != null) {
+            // The teleport and Sable's first plot update can arrive on different ticks.
+            // Keep the old deck contact briefly while the client starts following the hull.
+            arrivals.put(player, new Arrival(arrival.part(), arrival.dimension(), arrival.feet(), player.tickCount + 20, true));
+        }
+        sendDeckMotion(player, initialDeckMotion);
+    }
+
+    private static void sendDeckMotion(ServerPlayer player, Vec3 motion) {
+        player.setDeltaMovement(motion);
+        player.connection.send(new ClientboundSetEntityMotionPacket(player));
     }
 
     private static final boolean WIRES = net.neoforged.fml.ModList.get().isLoaded("drivebywire");
@@ -215,7 +237,7 @@ final class Flight {
             for (var part : parts) {
                 if (!onDeck(player,List.of(part),0.3)) continue;
                 contacts.put(player,new Arrival(part.getUniqueId(),target.dimension(),
-                    part.logicalPose().transformPositionInverse(player.position()),player.tickCount+100));
+                    part.logicalPose().transformPositionInverse(player.position()),player.tickCount+100,false));
                 break;
             }
         }

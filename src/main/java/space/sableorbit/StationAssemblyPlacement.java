@@ -129,6 +129,7 @@ final class StationAssemblyPlacement {
         pose.orientation().set(target.orientation());
         pose.position().set(target.position()).add(centerOffset);
         container.physicsSystem().getPipeline().teleport(hull, pose.position(), pose.orientation());
+        hull.updateBoundingBox();
         hull.forceUpdateGlobalBounds();
         hull.updateLastPose();
         hull.setName(part.name());

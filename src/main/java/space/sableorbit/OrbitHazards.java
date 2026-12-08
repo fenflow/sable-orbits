@@ -130,6 +130,7 @@ final class OrbitHazards {
         if (!manages(level)) return false;
         vacancy.put(level, level.players().isEmpty());
         advanceEpoch(level);
+        BlastPressure.clear(level);
         var effects = new ArrayList<Entity>();
         for (var entity : level.getAllEntities()) {
             if (transientEffect(entity) || discardEverything && !(entity instanceof Player)) effects.add(entity);

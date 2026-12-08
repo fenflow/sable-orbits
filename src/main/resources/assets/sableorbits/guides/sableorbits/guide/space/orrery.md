@@ -6,9 +6,10 @@ navigation:
 item_ids:
   - ntmspace:orrery
 ---
-# Orrery
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
+
+# Orrery
 
 Place the Orrery to see a moving model of Kerbol and its planets. It shows paths and updates positions with world time. Give the display open space around the block for its renderer. Use a [StarDar](stardar.md) for mission planning and drive programming.
 
@@ -16,4 +17,4 @@ Place the Orrery to see a moving model of Kerbol and its planets. It shows paths
 
 <MachineRecipe id="ntmspace:assembly_machine/orrery" />
 
-Implementation in NTM Space 1.0.2 `BlockOrrery` and `RenderOrrery`.
+Implementation in NTM Space 1.0.4 `BlockOrrery` and `RenderOrrery`.

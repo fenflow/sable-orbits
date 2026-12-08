@@ -3,7 +3,15 @@
   "package": "space.sableorbit.guide.mixin",
   "plugin": "space.sableorbit.guide.GuideViewerMixins",
   "compatibilityLevel": "JAVA_21",
-  "client": ["GuideRecipeReloadMixin", "OracleMachineRecipeMixin"],
+  "client": [
+    "GuideRecipeReloadMixin",
+    "GuideFluidLookupMixin",
+    "OracleMachineRecipeMixin",
+    "OracleFluidLookupMixin",
+    "OracleFluidTooltipMixin",
+    "OracleTableMediaMixin",
+    "OracleTableRowsAccess"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

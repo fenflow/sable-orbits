@@ -1,72 +1,84 @@
 ---
 navigation:
-  title: "Heat, boilers and steam"
+  title: "Boiler"
   parent: sableorbits:hbm/index.md
   position: 170
 item_ids:
-  - hbm:heater_firebox
-  - hbm:heater_oven
-  - hbm:heater_oilburner
-  - hbm:heater_electric
-  - hbm:heater_heatex
   - hbm:heat_boiler
   - hbm:machine_industrial_boiler
-  - hbm:machine_steam_engine
-  - hbm:machine_large_turbine
-  - hbm:machine_industrial_turbine
-  - hbm:machine_chungus
-  - hbm:machine_condenser
-  - hbm:machine_condenser_powered
-  - hbm:machine_tower_small
-  - hbm:machine_tower_large
 ---
 
-# Heat, boilers and steam
+# Boiler
 
-Heat is measured in thermal units (TU). A Firebox or Heating Oven burns solid fuel, a Fluid Burner consumes a compatible fuel, and an Electric Heater runs from HE. A Heat Exchanging Heater accepts hot fluids and passes their heat to the machine above. Match the exposed heating faces before filling either side.
+| Boiler |  |
+| --- | --- |
+| <WikiCellImage file="TWFjaGluZV9Cb2lsZXIucG5n" width="96" height="96" /> |  |
+| Information |  |
+| Category | [Fundamental](https://nucleartech.wiki/wiki/Category:Fundamental_machines) |
+| Dimensions | TBA |
+| Progression Tier | [Earlygame](https://nucleartech.wiki/wiki/Earlygame) |
+| Relative Effort | Low |
 
-![Boiler](../figures/machine_boiler.png)
+The **Boiler** is an [essential](https://nucleartech.wiki/wiki/Category:Fundamental_machines) machine, required for oil refining. It requires an external heat source like the [firebox](firebox-heating-oven.md). It has a 16,000 mB input tank, and an output tank of corresponding size, depending on how much the fluid expands when heated. It's heat transfer rate is ΔT⋅0.01TU/t.
 
-## Boiler and industrial boiler
+## Industrial Boiler
 
-The basic Heat Boiler has a 16,000 mB input tank. The Industrial Boiler extends it to 64,000 mB and can stop when the output is full. Output capacity depends on how much the fluid expands during heating.
+| Industrial Boiler |  |
+| --- | --- |
+| <WikiCellImage file="TWFjaGluZV9JbmR1c3RyaWFsX0JvaWxlci5wbmc" width="96" height="96" /> |  |
+| Information |  |
+| Category | [Fundamental](https://nucleartech.wiki/wiki/Category:Fundamental_machines) |
+| Dimensions | TBA |
+| Progression Tier | [Earlygame](https://nucleartech.wiki/wiki/Earlygame#Oil_Processing) |
+| Relative Effort | High |
 
-Place the boiler over an active heat source and configure the input with a Fluid Identifier. It can boil water for steam, heat crude oil for the [refinery](petroleum.md), or increase steam density using the appropriate recipe. Connect an output duct and a receiver before starting. The basic boiler can burst if its output backs up. The industrial model avoids that overpressure failure.
+The **Industrial Boiler** is a more durable version of the boiler that has a 64,000 mB input tank and an output tank of the corresponding size, depending on how much the fluid expands when heated (usually 1:1, except for steam which is 1:10).
 
-<MachineRecipe id="hbm:anvil_construction/heat_boiler" />
+It does not explode when the output is full, and its heat transfer rate is ΔT⋅0.01TU/t. Otherwise, it functions identically to the copper boiler.
+
+## Crafting
+
+ [Anvil](anvils.md) ([Steel](steel.md) or above)
+
+ [Anvil](anvils.md) ([Desh](desh.md) or above)
 
 <MachineRecipe id="hbm:anvil_construction/machine_industrial_boiler" />
 
-## Production and types of steam
+## Operation
 
-The basic water-to-steam conversion expands 1 mB of water into 100 mB of steam. More heating compresses the fluid into denser grades. Fluid Identifiers matter because each grade is a separate fluid.
+<WikiImage file="Qm9pbGVyX2J1cnN0LnBuZw" />
 
-| Grade | How to obtain or use it |
-| --- | --- |
-| Steam | Boil water, then feed it to an engine or turbine |
-| Dense Steam | Heat 10 mB of steam for 1 mB of dense steam |
-| Super Dense Steam | Heat 10 mB of dense steam for 1 mB of super dense steam. Also available as direct output of some reactors |
-| Ultra Dense Steam | Heat 10 mB of super dense steam for 1 mB of ultra dense steam |
-| Low-Pressure Steam | Final turbine exhaust. Send it to a condenser or cooling tower |
+Exploded boiler
 
-## Steam engines and turbines
+Place a [firebox](firebox-heating-oven.md) or a similar heat source and position the boiler on top. To change between fluids, use fluid IDs (for example, the [crude oil](../fluids/crude-oil.md) identifier) by right-clicking the boiler with a fluid ID.
 
-Use the capacity and compression setting that matches the feed. The early Steam Engine accepts regular steam and is rated at 85% efficiency.
+The boiler has three ports for universal fluid ducts: one on top, two on either side.
 
-Industrial turbines use a lever to select a grade. They can step high-grade steam down through several machines, producing HE at each expansion. The volume available to the next stage is larger, so match the ports and use a sufficiently large exhaust path. The Leviathan handles much larger throughput at lower efficiency.
+Improper operation can result in an explosion (the boiler will explode if the output tank overflows). The exploded boiler cannot be repaired with materials (unlike the [tank](fluids.md#standard-tank)), but can be mined for 8 [copper](copper.md) plates. The [industrial boiler](steam.md) does not explode.
 
-<MachineRecipe id="hbm:anvil_construction/machine_steam_engine" />
+## Uses
 
-<MachineRecipe id="hbm:assembly_machine/iturbine" />
+The boiler can be used for several applications:
 
-## Condensers and cooling towers
+- Heating [crude oil](../fluids/crude-oil.md), [cracked oil](../fluids/cracked-oil.md) or [desulfurized oil](../fluids/desulfurized-oil.md) for use in an [oil refinery](oil-refinery.md).
 
-Pipe only the final low-pressure exhaust into a condenser or cooling tower. In that stage, 1 mB of low-pressure steam gives 1 mB of water. Adjacent cooling towers can share their inputs and outputs. Auxiliary and large cooling towers improve throughput when a single condenser cannot keep up. A powered condenser may need makeup water for losses.
+- Boiling [water](../fluids/water.md) to produce [steam](../fluids/steam.md).
 
-<Recipe id="hbm:machine_condenser" fallbackText="" />
+  - Converting [steam](../fluids/steam.md) into [dense steam](../fluids/steam.md) and other forms of steam, if applicable.
 
-For orbital use, check the [NTM Space radiators](../space/steam-radiator.md) before relying on a surface cooling setup.
+## Trivia
 
-[HBM's Nuclear Tech Wiki · Boiler](https://nucleartech.wiki/wiki/Boiler) · [Steam](https://nucleartech.wiki/wiki/Steam) · [Steam Turbines](https://nucleartech.wiki/wiki/Steam_Turbines) · [Cooling Towers and Condenser](https://nucleartech.wiki/wiki/Cooling_Towers_and_Condenser)
+- Copper boilers begin wobbling when operating near their output tank's limit.
+- Boilers have a copper heat plate beneath them, which must align with the heat plate on the heat source.
 
-Wiki image credits · [Boiler, uploaded by Mellow](https://nucleartech.wiki/wiki/File:Machine_Boiler.png)
+## Wiki attribution
+
+[Boiler](https://nucleartech.wiki/wiki/Boiler) · [Revision 23902](https://nucleartech.wiki/w/index.php?oldid=23902) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Boiler&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Machine Boiler.png](https://nucleartech.wiki/wiki/File:Machine_Boiler.png) · Mellow · CC BY-SA 4.0
+- [Machine Industrial Boiler.png](https://nucleartech.wiki/wiki/File:Machine_Industrial_Boiler.png) · Mellow · CC BY-SA 4.0
+- [Boiler burst.png](https://nucleartech.wiki/wiki/File:Boiler_burst.png) · UFFR

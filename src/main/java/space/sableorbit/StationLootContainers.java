@@ -18,6 +18,8 @@ import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.LeftClickBlock;
+import net.neoforged.neoforge.event.level.BlockEvent;
 
 public final class StationLootContainers {
     private static final String CRATE_LOOT = "sableorbits_workshop_loot";
@@ -29,6 +31,23 @@ public final class StationLootContainers {
 
     private static boolean crate(BlockEntity tile) {
         return tile instanceof TileEntityCrate || tile instanceof TileEntityCrateTungsten || tile instanceof TileEntitySafe;
+    }
+
+    static void preventLockedMining(LeftClickBlock event) {
+        // HBM tools can change a native lock without immediately syncing the client copy.
+        if (event.getAction() != LeftClickBlock.Action.START || !(event.getLevel() instanceof ServerLevel level)) return;
+        var pos = event.getPos();
+        if (level.hasChunkAt(pos) && lockedCrate(level.getBlockEntity(pos))) event.setCanceled(true);
+    }
+
+    static void preventLockedBreak(BlockEvent.BreakEvent event) {
+        if (event.getLevel() instanceof ServerLevel level && lockedCrate(level.getBlockEntity(event.getPos()))) {
+            event.setCanceled(true);
+        }
+    }
+
+    private static boolean lockedCrate(BlockEntity tile) {
+        return tile instanceof TileEntityCrateBase storage && storage.isLocked();
     }
 
     static ResourceLocation table(BlockEntity tile) {

@@ -7,9 +7,9 @@ item_ids:
   - sableorbits:docking_port_io_extender
 ---
 
-# Docking Port I/O Extender
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+# Docking Port I/O Extender
 
 Use extenders to send items, fluids and power through a physically [latched dock](docking-ports.md).
 

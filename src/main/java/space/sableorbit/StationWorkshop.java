@@ -8,6 +8,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.logging.LogUtils;
 import com.ntmspace.orbit.Orbit;
+import com.ntmspace.rocket.DriveBody;
 import com.ntmspace.world.SolarSystem;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -169,8 +170,16 @@ public final class StationWorkshop {
     }
 
     static int validate(ServerPlayer player) {
-        var draft = capture(player);
-        return draft.isPresent() ? message(player, "Selection is ready to save or test.") : 0;
+        return validate(player, null);
+    }
+
+    static int validate(ServerPlayer player, ResourceLocation id) {
+        if (id != null) return load(player, id).isPresent() ? message(player, id + " is ready to test or export.") : 0;
+        return capture(player).isPresent() ? message(player, "Selection is ready to save or test.") : 0;
+    }
+
+    static int validateAssembly(ServerPlayer player) {
+        return StationAssemblyEditor.captureDraft(player).isPresent() ? message(player, "Assembly is ready to save or test.") : 0;
     }
 
     static Stream<ResourceLocation> listTemplates(ServerLevel level) {
@@ -430,16 +439,40 @@ public final class StationWorkshop {
         return player.getPersistentData().getCompound(RETURN).contains("Dimension", Tag.TAG_STRING);
     }
 
+    static boolean isAssemblyPlaytest(ServerPlayer player) {
+        return player.getPersistentData().getCompound(RETURN).getBoolean("Assembly");
+    }
+
     static int export(ServerPlayer player, ResourceLocation id, String body, StationStructures.Kind kind, boolean preview) {
         return export(player, id, body, kind, preview, false);
     }
 
     private static int export(ServerPlayer player, ResourceLocation id, String body, StationStructures.Kind kind, boolean preview,
                               boolean assemblyExport) {
-        if (!StationBuilder.canBuild(player)) return 0;
         if (SolarSystem.body(body) == null) return fail(player, "Unknown NTM Space body " + body + ".");
-        var assembly = assemblyExport ? findAssembly(player.serverLevel(), id).orElse(null) : null;
-        if (assemblyExport && assembly == null) return fail(player, "No assembly named " + id + ".");
+        return export(player, id, List.of(body), kind, preview, assemblyExport, false);
+    }
+
+    static int export(ServerPlayer player, ResourceLocation id, List<String> bodies, StationStructures.Kind kind, boolean assembly) {
+        if (!StationBuilder.canBuild(player)) return 0;
+        if (bodies.isEmpty()) return fail(player, "Select at least one spawning planet or moon.");
+        for (var name : bodies) {
+            var body = SolarSystem.body(name);
+            if (DriveBody.of(body) == null) return fail(player, "No NTM Space navigation disk is available for " + name + ".");
+            if (kind == StationStructures.Kind.FALLING && !Orbit.isLandable(body)) {
+                return fail(player, "Falling stations need a surface on " + name + ".");
+            }
+        }
+        return export(player, id, bodies, kind, false, assembly, assembly && StationAssemblyEditor.hasDraft(player));
+    }
+
+    private static int export(ServerPlayer player, ResourceLocation id, List<String> bodies, StationStructures.Kind kind,
+                              boolean preview, boolean assemblyExport, boolean liveAssembly) {
+        if (!StationBuilder.canBuild(player)) return 0;
+        if (assemblyExport && kind != StationStructures.Kind.ORBITAL) return fail(player, "Assembly exports can only be orbital.");
+        var assembly = assemblyExport ? (liveAssembly ? StationAssemblyEditor.captureDraft(player)
+            : findAssembly(player.serverLevel(), id)).orElse(null) : null;
+        if (assemblyExport && assembly == null) return liveAssembly ? 0 : fail(player, "No assembly named " + id + ".");
         var draft = assemblyExport ? null : load(player, id).orElse(null);
         if (!assemblyExport && draft == null) return 0;
         var project = player.getServer().getWorldPath(LevelResource.ROOT).resolve("station_workshop")
@@ -450,12 +483,13 @@ public final class StationWorkshop {
             var pool = StationStructures.exportPool(previous,
                 templateId -> Files.isRegularFile(StationWorkshopDatapack.structurePath(project, templateId)),
                 assemblyId -> Files.isRegularFile(StationWorkshopDatapack.assemblyPath(project, assemblyId)),
-                body, kind, id, assemblyExport);
+                bodies, kind, id, assemblyExport);
             var lootDrafts = new TreeMap<ResourceLocation, JsonObject>();
             if (assembly != null) {
                 for (var part : assembly.parts()) lootDrafts.putAll(referencedLoot(player.serverLevel(), part.data()));
             } else lootDrafts.putAll(referencedLoot(player.serverLevel(), draft.data()));
             if (preview) {
+                var body = bodies.getFirst();
                 var entry = pool.getAsJsonObject().getAsJsonObject(body);
                 var field = kind == StationStructures.Kind.ORBITAL ? "orbital" : "falling";
                 return message(player, "Export preview for " + body + " (" + field + ") " + entry.get(field)
@@ -508,8 +542,7 @@ public final class StationWorkshop {
         var draft = id == null ? capture(player) : load(player, id);
         if (draft.isEmpty()) return 0;
         var active = previews.get(player);
-        var body = active != null ? active.body() : Orbit.inOrbit(player.level())
-            ? LooseStations.orbitingBody(player) : Orbit.bodyOf(player.level());
+        var body = active != null ? active.body() : StationAssemblyEditor.body(player);
         if (body == null) return fail(player, "Start a playtest from a planet surface or stable orbit.");
         return play(player, new Preview(draft.get(), null, kind, body, id == null ? "current selection" : id.toString()));
     }
@@ -518,11 +551,18 @@ public final class StationWorkshop {
         if (!StationBuilder.canBuild(player)) return 0;
         var assembly = id == null ? StationAssemblyEditor.capture(player) : findAssembly(player.serverLevel(), id);
         if (assembly.isEmpty()) return id == null ? 0 : fail(player, "No assembly named " + id + ".");
+        return testAssembly(player, assembly.get(), id == null ? "current assembly" : id.toString());
+    }
+
+    static int testAssembly(ServerPlayer player) {
+        return StationAssemblyEditor.captureDraft(player).map(assembly -> testAssembly(player, assembly, "current assembly")).orElse(0);
+    }
+
+    private static int testAssembly(ServerPlayer player, StationAssembly assembly, String name) {
         var active = previews.get(player);
         var body = active == null ? StationAssemblyEditor.body(player) : active.body();
         if (body == null) return fail(player, "Start a playtest from an edit orbit, planet, or stable orbit.");
-        return play(player, new Preview(null, assembly.get(), StationStructures.Kind.ORBITAL, body,
-            id == null ? "current assembly" : id.toString()));
+        return play(player, new Preview(null, assembly, StationStructures.Kind.ORBITAL, body, name));
     }
 
     static int reset(ServerPlayer player) {
@@ -562,6 +602,7 @@ public final class StationWorkshop {
             returnPoint.put("OrbitCopy", copy);
         }
         previews.put(player, preview);
+        returnPoint.putBoolean("Assembly", preview.assembly() != null);
         player.getPersistentData().put(RETURN, returnPoint);
         player.sendSystemMessage(Component.literal("Testing " + preview.name() + ". ")
             .append(workshopLink("Reset copy", "reset")).append("  ").append(workshopLink("Return to build", "leave")));

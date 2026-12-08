@@ -35,9 +35,9 @@ item_ids:
   - hbm:mp_fuselage_15_20_solid
 ---
 
-# Solid Propellant Fuselages
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+# Solid Propellant Fuselages
 
 A placed solid fuselage contains a propellant magazine. Its item tooltip shows how much charge it stores when placed.
 

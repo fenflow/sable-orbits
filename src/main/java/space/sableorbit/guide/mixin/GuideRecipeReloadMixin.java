@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import space.sableorbit.guide.GuideMachineRecipeTag;
+import space.sableorbit.guide.GuideWikiImageTag;
 
 @Pseudo
 @Mixin(targets = "guideme.internal.GuideReloadListener", remap = false)
@@ -19,6 +20,7 @@ abstract class GuideRecipeReloadMixin {
         var builder = original.call(guideId);
         if (guideId.getNamespace().equals("sableorbits") && guideId.getPath().equals("guide")) {
             builder.extension(TagCompiler.EXTENSION_POINT, new GuideMachineRecipeTag());
+            builder.extension(TagCompiler.EXTENSION_POINT, new GuideWikiImageTag());
         }
         return builder;
     }

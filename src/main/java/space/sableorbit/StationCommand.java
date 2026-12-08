@@ -3,9 +3,12 @@ package space.sableorbit;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.ntmspace.orbit.Orbit;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,6 +16,8 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 final class StationCommand {
+    static final String TEAM_COMMAND = "sableorbits-team";
+
     static void register(RegisterCommandsEvent event) {
         var station = Commands.literal("station");
         station.then(Commands.literal("list").executes(ctx -> {
@@ -39,6 +44,20 @@ final class StationCommand {
             .then(Commands.literal("falling").executes(ctx -> triggerEvent(ctx.getSource(), StationStructures.Kind.FALLING))));
         station.then(StationWorkshop.command());
         event.getDispatcher().register(Commands.literal("sableorbits").requires(s -> s.hasPermission(2)).then(station));
+        event.getDispatcher().register(Commands.literal(TEAM_COMMAND)
+            .then(Commands.literal("accept").then(Commands.argument("station", UuidArgument.uuid())
+                .executes(ctx -> answerInvitation(ctx.getSource(), UuidArgument.getUuid(ctx, "station"), true))))
+            .then(Commands.literal("decline").then(Commands.argument("station", UuidArgument.uuid())
+                .executes(ctx -> answerInvitation(ctx.getSource(), UuidArgument.getUuid(ctx, "station"), false)))));
+    }
+
+    private static int answerInvitation(CommandSourceStack source, UUID id, boolean accept) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        var container = SubLevelContainer.getContainer(player.serverLevel());
+        if (container == null || !(container.getSubLevel(id) instanceof ServerSubLevel root) || !StationAccess.answer(player, root, accept))
+            return fail(source, "No invitation is available here. Board the inviting station to respond.");
+        source.sendSuccess(() -> Component.literal(accept ? "You joined the station team." : "You declined the station invitation."), false);
+        return 1;
     }
 
     private static int triggerEvent(CommandSourceStack source, StationStructures.Kind kind) throws CommandSyntaxException {

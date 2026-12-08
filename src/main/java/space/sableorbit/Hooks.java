@@ -36,6 +36,10 @@ public final class Hooks {
         var location = StationAccess.locate(computer);
         var root = location.root();
         var tag = location.tag();
+        if (EmergencyLandingQueue.pending(root)) {
+            player.displayClientMessage(Component.literal("This station is awaiting emergency descent."), true);
+            return true;
+        }
         if (DerelictStatus.remaining(root) >= 0) {
             DerelictMenu.open(player, computer, root);
             return true;
@@ -44,19 +48,23 @@ public final class Hooks {
         boolean awaitingRoot = root == null && Orbit.inOrbit(player.level()) && Sable.HELPER.getContaining(player.level(), pos) != null;
         if (root == null && !tag.contains(StationAccess.KEY)) return awaitingRoot;
         var placement = StationAccess.placement(computer);
-        if (!tag.getCompound(StationAccess.KEY).hasUUID("owner") && placement.hasUUID("owner")) tag.put(StationAccess.KEY, placement.copy());
-        UUID founder = tag.hasUUID("owner") ? tag.getUUID("owner") : player.getUUID();
-        var access = StationAccess.claim(tag, founder, player.getServer().overworld().getGameTime());
-        if (!StationAccess.configured(access) && player.getUUID().equals(access.getUUID("owner"))) {
+        if (!tag.getCompound(StationAccess.KEY).hasUUID("owner")) {
+            if (placement.hasUUID("owner")) {
+                tag.put(StationAccess.KEY, placement.copy());
+                tag.putUUID("owner", placement.getUUID("owner"));
+            } else if (tag.hasUUID("owner")) {
+                StationAccess.claim(tag, tag.getUUID("owner"), player.getServer().overworld().getGameTime());
+            }
             if (root != null) Rendezvous.saveRoot(root);
-            PinMenu.setup(player, computer, root);
+        }
+        if (!StationAccess.member(tag, player.getUUID())) {
+            if (!StationAccess.showInvitation(player, root, tag))
+                player.displayClientMessage(Component.literal("Only the station owner and team can use this computer."), true);
             return true;
         }
         if (player.isShiftKeyDown() && PinMenu.manage(player, computer)) return true;
         if (root == null) return awaitingRoot;
-        if (StationAccess.member(tag, player.getUUID())) Console.open(player, root, computer, null);
-        else if (StationAccess.configured(access)) PinMenu.unlock(player, computer, root);
-        else player.displayClientMessage(Component.literal("The station owner must set a PIN before you can use this computer."), false);
+        Console.open(player, root, computer);
         return true;
     }
     public static void regular(ServerLevel level, int x, int z) {

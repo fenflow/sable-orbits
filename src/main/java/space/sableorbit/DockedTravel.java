@@ -51,7 +51,7 @@ public final class DockedTravel {
     }
 
     public static Plan plan(ServerSubLevel root) {
-        if (root == null || root.isRemoved() || Stations.root(root) != root || active(root)
+        if (root == null || root.isRemoved() || Stations.root(root) != root || active(root) || EmergencyLandingQueue.pending(root)
                 || Stations.info(root).contains(LooseStations.EXPIRES)) return null;
         var station = Stations.nativeStation(root);
         if (station == null || station.orbiting == null || station.state != OrbitalStation.StationState.ORBIT) return null;

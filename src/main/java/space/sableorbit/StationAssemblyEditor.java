@@ -1,12 +1,12 @@
 package space.sableorbit;
 
+import com.mojang.logging.LogUtils;
 import com.ntmspace.orbit.Orbit;
 import com.ntmspace.world.SolarSystem;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
-import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +17,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -122,11 +123,26 @@ public final class StationAssemblyEditor {
         return capture(player, player.serverLevel());
     }
 
+    static boolean hasDraft(ServerPlayer player) {
+        var level = draftLevel(player);
+        return isEditor(level) && !plotsReady(level) || !parts(player, level).isEmpty();
+    }
+
+    static Optional<StationAssembly> captureDraft(ServerPlayer player) {
+        return capture(player, draftLevel(player), false);
+    }
+
     private static Optional<StationAssembly> capture(ServerPlayer player, ServerLevel level) {
+        return capture(player, level, true);
+    }
+
+    private static Optional<StationAssembly> capture(ServerPlayer player, ServerLevel level, boolean reportEmpty) {
         if (!StationBuilder.canBuild(player)) return Optional.empty();
+        if (isEditor(level) && (!level.dimension().location().getPath().startsWith(ownerPrefix(player))
+                || !recoverPlots(player, level))) return Optional.empty();
         var parts = parts(player, level);
         if (parts.isEmpty()) {
-            tell(player, "Add a Sable hull with the Station Builder Wand first.");
+            if (reportEmpty) tell(player, "Add a Sable hull with the Station Builder Wand first.");
             return Optional.empty();
         }
         var errors = new ArrayList<String>();
@@ -136,16 +152,20 @@ public final class StationAssemblyEditor {
     }
 
     static int enter(ServerPlayer player, ResourceLocation id) {
-        if (!StationBuilder.canBuild(player)) return 0;
+        if (!canChangeProject(player)) return 0;
         if (ownsEditor(player) && id == null) {
+            if (!recoverPlots(player, player.serverLevel())) return 0;
             tell(player, "This is your edit orbit.");
             return 1;
+        }
+        if (id != null && id.getNamespace().equals(NAMESPACE) && id.getPath().startsWith(ownerPrefix(player))) {
+            var preserved = player.getServer().getLevel(OrbitSpaces.key(id.getPath()));
+            if (preserved != null) return enter(player, id.getPath(), null, false);
         }
         String name = id == null ? activeName(player) : ownerPrefix(player)
             + UUID.nameUUIDFromBytes(id.toString().getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
         var existing = player.getServer().getLevel(OrbitSpaces.key(name));
-        var existingPlots = existing == null ? null : SubLevelContainer.getContainer(existing);
-        boolean occupied = existingPlots != null && (existingPlots.getLoadedCount() != 0 || !existingPlots.getAllTickets().isEmpty());
+        boolean occupied = existing != null && !OrbitSpaces.noPlots(existing);
         StationAssembly asset = null;
         if (!occupied) {
             if (id != null) {
@@ -167,40 +187,88 @@ public final class StationAssemblyEditor {
         return active.startsWith(ownerPrefix(player)) ? active : ownerPrefix(player) + "new";
     }
 
-    static int startNew(ServerPlayer player, boolean save, ResourceLocation id) {
-        if (!StationBuilder.canBuild(player)) return 0;
-        if (StationWorkshop.isPreviewOrbit(player.serverLevel()) || StationWorkshop.hasPlaytest(player))
-            return tell(player, "Leave the playtest before starting a new assembly.");
-        if (isEditor(player.level()) && !ownsEditor(player)) return 0;
-        var oldOrbit = ownsEditor(player) ? player.serverLevel() : player.getServer().getLevel(OrbitSpaces.key(activeName(player)));
-        List<ServerSubLevel> oldPlots = List.of();
-        if (oldOrbit != null) {
-            var container = SubLevelContainer.getContainer(oldOrbit);
-            if (container == null || container.getAllTickets().keySet().stream().anyMatch(uuid -> container.getSubLevel(uuid) == null))
-                return tell(player, "Wait for the current assembly to finish loading.");
-            if (oldOrbit.players().stream().anyMatch(other -> other != player))
-                return tell(player, "Ask the other players to leave your edit orbit first.");
-            oldPlots = Stations.loaded(oldOrbit);
+    private static ServerLevel activeEditor(ServerPlayer player) {
+        return ownsEditor(player) ? player.serverLevel() : player.getServer().getLevel(OrbitSpaces.key(activeName(player)));
+    }
+
+    private static ServerLevel draftLevel(ServerPlayer player) {
+        var editor = activeEditor(player);
+        return editor != null && !OrbitSpaces.noPlots(editor) ? editor : player.serverLevel();
+    }
+
+    private static boolean plotsReady(ServerLevel level) {
+        var container = SubLevelContainer.getContainer(level);
+        // Sable retains the occupied slot for an unloaded hull, including hulls without a ticket.
+        return container != null && container.getOccupancy().cardinality() == container.getLoadedCount()
+            && container.getAllTickets().keySet().stream().allMatch(uuid -> container.getSubLevel(uuid) != null);
+    }
+
+    private static boolean recoverPlots(ServerPlayer player, ServerLevel level) {
+        if (plotsReady(level)) return true;
+        var plots = SubLevelContainer.getContainer(level);
+        boolean restored = plots != null && AssemblyPlotRecovery.restore(plots);
+        if (plotsReady(level)) return true;
+        if (restored) {
+            tell(player, "Sable's save is missing hull records for this assembly.");
+        } else {
+            tell(player, "Sable could not read all the hulls for this assembly. See the game log for details.");
         }
+        return false;
+    }
+
+    private static void keptEditor(ServerPlayer player, ServerLevel level) {
+        String command = "/sableorbits station workshop assembly edit " + level.dimension().location();
+        player.sendSystemMessage(Component.literal("The previous edit orbit was kept. Click here to reopen it.")
+            .withStyle(style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, command))));
+    }
+
+    static int load(ServerPlayer player, ResourceLocation id) {
+        if (!canChangeProject(player)) return 0;
+        var asset = StationWorkshop.findAssembly(player.serverLevel(), id).orElse(null);
+        if (asset == null) return tell(player, "No assembly named " + id + ".");
+        return enter(player, newProjectName(player), asset, true);
+    }
+
+    private static boolean canChangeProject(ServerPlayer player) {
+        if (!StationBuilder.canBuild(player) || isEditor(player.level()) && !ownsEditor(player)) return false;
+        if (StationWorkshop.isPreviewOrbit(player.serverLevel()) || StationWorkshop.hasPlaytest(player)) {
+            tell(player, "Leave the playtest before opening an assembly.");
+            return false;
+        }
+        return true;
+    }
+
+    private static String newProjectName(ServerPlayer player) {
+        return ownerPrefix(player) + "draft_" + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    static int startNew(ServerPlayer player, boolean save, ResourceLocation id) {
+        if (!canChangeProject(player)) return 0;
+        var oldOrbit = activeEditor(player);
+        if (oldOrbit != null && oldOrbit.players().stream().anyMatch(other -> other != player))
+            return tell(player, "Ask the other players to leave your edit orbit first.");
+        boolean complete = oldOrbit == null || recoverPlots(player, oldOrbit);
         if (save) {
+            if (!complete) return 0;
             if (id == null) return tell(player, "Enter a valid assembly ID.");
-            var draft = capture(player, oldOrbit == null ? player.serverLevel() : oldOrbit);
+            var draft = capture(player, draftLevel(player));
             if (draft.isEmpty() || StationWorkshop.saveAssembly(player, id, draft.get()) != 1) return 0;
         }
-        String name = ownerPrefix(player) + "draft_" + UUID.randomUUID().toString().replace("-", "");
-        if (enter(player, name, null, true) != 1) return 0;
-        if (oldOrbit != null) {
+        var oldPlots = oldOrbit != null && complete ? List.copyOf(Stations.loaded(oldOrbit)) : List.<ServerSubLevel>of();
+        if (enter(player, newProjectName(player), null, true) != 1) return 0;
+        if (oldOrbit != null && complete) {
             oldPlots.forEach(StationAssemblyPlacement::discard);
             player.getPersistentData().getCompound(SELECTION).remove(oldOrbit.dimension().location().toString());
             OrbitSpaces.retireEditor(oldOrbit);
-        }
+        } else if (oldOrbit != null) keptEditor(player, oldOrbit);
         return 1;
     }
 
-    private static int enter(ServerPlayer player, String name, StationAssembly asset, boolean startEmpty) {
+    private static int enter(ServerPlayer player, String name, StationAssembly asset, boolean initializing) {
         var level = OrbitSpaces.open(player.getServer(), name);
         var plots = SubLevelContainer.getContainer(level);
-        if (plots == null) return tell(player, "The workshop Sable container is unavailable.");
+        if (plots == null) return entryFailed(player, level, initializing, "The workshop Sable container is unavailable.");
+        if (!initializing) recoverPlots(player, level);
         var previous = player.getPersistentData().getCompound(RETURN);
         var from = player.serverLevel();
         var feet = player.position();
@@ -210,20 +278,18 @@ public final class StationAssemblyEditor {
         var body = body(player);
         if (body == null) body = SolarSystem.body("kerbin");
         StationAssemblyPlacement.Placed copy = asset == null ? null : StationAssemblyPlacement.place(level, asset, ORIGIN, true);
-        if (asset != null && copy == null) return tell(player, "Could not place the assembly in the edit orbit.");
-        ServerSubLevel starter = startEmpty && copy == null ? createStarter(level, 1) : null;
-        if (startEmpty && copy == null && starter == null) {
-            OrbitSpaces.retireEditor(level);
-            return tell(player, "Could not create the starter hull.");
-        }
+        if (asset != null && copy == null)
+            return entryFailed(player, level, initializing, "Could not place the assembly in the edit orbit.");
+        ServerSubLevel starter = initializing && copy == null ? createStarter(level, 1) : null;
+        if (initializing && copy == null && starter == null)
+            return entryFailed(player, level, initializing, "Could not create the starter hull.");
         var arrival = starter == null ? nextPosition(level) : ORIGIN;
         level.getChunkAt(BlockPos.containing(arrival));
         player.teleportTo(level, arrival.x, arrival.y, arrival.z, 90, 0);
         if (player.serverLevel() != level || player.position().distanceToSqr(arrival) > 1) {
             if (copy != null) StationAssemblyPlacement.remove(copy);
             if (starter != null) StationAssemblyPlacement.discard(starter);
-            if (startEmpty) OrbitSpaces.retireEditor(level);
-            return tell(player, "Could not enter the edit orbit.");
+            return entryFailed(player, level, initializing, "Could not enter the edit orbit.");
         }
         if (!isEditor(from)) {
             previous = new CompoundTag();
@@ -239,14 +305,16 @@ public final class StationAssemblyEditor {
         }
         fly(player, true);
         player.getPersistentData().putString(ACTIVE, name);
-        if (copy != null) {
-            for (var part : copy.parts()) track(part);
-            selection(player).putUUID("Main", copy.root().getUniqueId());
-        }
+        if (copy != null) selection(player).putUUID("Main", copy.root().getUniqueId());
         if (starter != null) selectStarter(player, starter, true);
         StationBuilder.refreshOverlay(player);
         tell(player, "Edit orbit ready. Use the wand in the air to reopen Assembly.");
         return 1;
+    }
+
+    private static int entryFailed(ServerPlayer player, ServerLevel level, boolean initializing, String reason) {
+        if (initializing) OrbitSpaces.retireEditor(level);
+        return tell(player, reason);
     }
 
     static SolarSystem.Body body(ServerPlayer player) {
@@ -284,13 +352,9 @@ public final class StationAssemblyEditor {
         return ORIGIN.add(x - ORIGIN.x, 0, 0);
     }
 
-    private static void track(ServerSubLevel part) {
-        var plots = SubLevelContainer.getContainer(part.getLevel());
-        if (plots != null) plots.addForceLoadTicket(part, Stations.TICKET, "assembly_editor");
-    }
-
     private static void addStarter(ServerPlayer player) {
         var level = player.serverLevel();
+        if (!recoverPlots(player, level)) return;
         var parts = parts(player);
         if (parts.size() >= StationAssembly.MAX_PARTS) {
             tell(player, "An assembly supports up to " + StationAssembly.MAX_PARTS + " parts.");
@@ -305,10 +369,16 @@ public final class StationAssemblyEditor {
         var plots = SubLevelContainer.getContainer(level);
         if (plots == null) return null;
         var position = nextPosition(level).add(0, -3, 0);
-        level.getChunkAt(BlockPos.containing(position));
+        var anchor = BlockPos.containing(position);
+        if (!level.isInWorldBounds(anchor) || !level.getWorldBorder().isWithinBounds(anchor)) return null;
+        var occupied = StationAssemblyPlacement.occupied(level);
+        int side = 1 << plots.getLogSideLength();
+        int slot = occupied.previousClearBit(side * side - 1);
+        if (slot < 0) return null;
+        level.getChunkAt(anchor);
         var pose = new Pose3d();
         pose.position().set(position.x, position.y, position.z);
-        var part = (ServerSubLevel) plots.allocateNewSubLevel(pose);
+        var part = (ServerSubLevel)plots.allocateSubLevel(UUID.randomUUID(), slot % side, slot / side, pose);
         boolean ready = false;
         try {
             var center = part.getPlot().getCenterBlock();
@@ -321,18 +391,21 @@ public final class StationAssemblyEditor {
             actual.position().set(pose.position());
             plots.physicsSystem().getPipeline().teleport(part, actual.position(), actual.orientation());
             part.getPlot().updateBoundingBox();
+            part.updateBoundingBox();
             part.forceUpdateGlobalBounds();
             part.updateLastPose();
             part.setName("Hull " + number);
             ready = true;
             return part;
+        } catch (RuntimeException error) {
+            LogUtils.getLogger().warn("Could not create a starter hull in {}", level.dimension().location(), error);
+            return null;
         } finally {
-            if (!ready) plots.removeSubLevel(part, SubLevelRemovalReason.REMOVED);
+            if (!ready) StationAssemblyPlacement.discard(part);
         }
     }
 
     private static void selectStarter(ServerPlayer player, ServerSubLevel part, boolean first) {
-        track(part);
         var tag = selection(player);
         if (first) tag.putUUID("Main", part.getUniqueId());
         tag.putUUID("Focus", part.getUniqueId());
@@ -340,18 +413,66 @@ public final class StationAssemblyEditor {
 
     static int add(ServerPlayer player, StationAssembly assembly) {
         if (!editing(player)) return 0;
-        if (parts(player).size() + assembly.parts().size() > StationAssembly.MAX_PARTS)
+        return add(player, assembly, player.serverLevel());
+    }
+
+    static int addTemplate(ServerPlayer player, ResourceLocation id) {
+        if (!canChangeProject(player)) return 0;
+        StationAssembly assembly;
+        try {
+            var template = StationWorkshop.findTemplate(player.serverLevel(), id).orElse(null);
+            if (template == null) return tell(player, "No structure named " + id + ".");
+            String name = id.getPath();
+            assembly = StationAssembly.single(player.serverLevel(), template.save(new CompoundTag()),
+                name.length() > 128 ? name.substring(0, 128) : name);
+        } catch (IllegalArgumentException invalid) {
+            return tell(player, "Could not add structure " + id + ". " + invalid.getMessage());
+        } catch (RuntimeException error) {
+            LogUtils.getLogger().warn("Could not read workshop template {}", id, error);
+            return tell(player, "Could not read structure " + id + ".");
+        }
+        var current = activeEditor(player);
+        if (current != null) {
+            if (recoverPlots(player, current)) return add(player, assembly, current);
+            int result = enter(player, newProjectName(player), assembly, true);
+            if (result == 1) keptEditor(player, current);
+            return result;
+        }
+        var level = OrbitSpaces.open(player.getServer(), activeName(player));
+        int result = add(player, assembly, level);
+        if (result != 1) OrbitSpaces.retireEditor(level);
+        return result;
+    }
+
+    private static int add(ServerPlayer player, StationAssembly assembly, ServerLevel level) {
+        if (!recoverPlots(player, level)) return 0;
+        var parts = parts(player, level);
+        if (parts.size() + assembly.parts().size() > StationAssembly.MAX_PARTS)
             return tell(player, "An assembly supports up to " + StationAssembly.MAX_PARTS + " parts.");
-        var level = player.serverLevel();
-        double margin = assembly.parts().stream().map(part -> part.template().getSize())
-            .mapToDouble(size -> Math.max(size.getX(), Math.max(size.getY(), size.getZ()))).max().orElse(1);
-        var copy = StationAssemblyPlacement.place(level, assembly, nextPosition(level).add(margin, 0, 0), true);
+        var copy = placeBeside(level, assembly);
         if (copy == null) return tell(player, "Could not place the new assembly part.");
-        for (var part : copy.parts()) track(part);
-        selection(player).putUUID("Focus", copy.root().getUniqueId());
+        if (player.serverLevel() != level && enter(player, level.dimension().location().getPath(), null, false) != 1) {
+            StationAssemblyPlacement.remove(copy);
+            return 0;
+        }
+        var tag = selection(player);
+        if (parts.isEmpty()) tag.putUUID("Main", copy.root().getUniqueId());
+        tag.putUUID("Focus", copy.root().getUniqueId());
         StationBuilder.refreshOverlay(player);
-        tell(player, "Added the selection as a separate Sable hull.");
+        tell(player, "Added a separate Sable hull to the assembly.");
         return 1;
+    }
+
+    static @javax.annotation.Nullable StationAssemblyPlacement.Placed placeBeside(ServerLevel level, StationAssembly assembly) {
+        double margin = 0;
+        for (var part : assembly.parts()) {
+            var pivot = part.pivot();
+            // The circumscribed radius clears even rotated hulls around the template pivot.
+            var extents = new Vector3d(pivot.getX() + .5, pivot.getY() + .5, pivot.getZ() + .5);
+            var offset = assembly.orientation().transform(part.offset(), new Vector3d());
+            margin = Math.max(margin, extents.length() - offset.x);
+        }
+        return StationAssemblyPlacement.place(level, assembly, nextPosition(level).add(margin, 0, 0), true);
     }
 
     static CompoundTag screen(ServerPlayer player) {
@@ -532,6 +653,7 @@ public final class StationAssemblyEditor {
         actual.orientation().set(candidate.orientation());
         physics.getPipeline().teleport(part, actual.position(), actual.orientation());
         physics.getPipeline().resetVelocity(part);
+        part.updateBoundingBox();
         part.forceUpdateGlobalBounds();
         part.updateLastPose();
     }

@@ -1,45 +1,53 @@
 ---
 navigation:
-  title: Vacuum Solderer and processor chips
+  title: "Vacuum Solderer (NTM: Space)"
   parent: sableorbits:space/index.md
   position: 50
 item_ids:
-  - ntmspace:machine_vacuum_circuit
-  - ntmspace:circuit_processt1
-  - ntmspace:circuit_processt2
-  - ntmspace:circuit_processt3
   - ntmspace:circuit_gaschip
   - ntmspace:circuit_hfchip
   - ntmspace:circuit_molychip
+  - ntmspace:machine_vacuum_circuit
 ---
-# Vacuum Solderer and processor chips
 
-Use the Vacuum Solderer in sufficiently low pressure to make upgraded chips for the [Drive Processor](drive-processor.md). The Mun, Minmus and open orbit are natural places to set it up. Plan power and oxygen before placing the machine, and leave it outside any sealed cabin you intend to pressurize.
+# Vacuum Solderer (NTM: Space)
 
-![Vacuum Solderer](../figures/machine_vacuum_solderer.png)
+|  |  |
+| --- | --- |
+| <WikiCellImage item="ntmspace:crystal_cleaned" /> | **This page is about a topic/feature from the [NTM: Space](ntm-space.md) [fork](https://en.wikipedia.org/wiki/Fork_%28software_development%29) of the mod.** |
+
+<WikiImage file="VmFjc29sZGVyX3JlbmRlci5wbmc" />
+
+The vacuum solderer
+
+The **vacuum solderer** is a [pseudo-multiblock machine](https://nucleartech.wiki/wiki/Category:Multiblock_machines) that functions similarly to the [soldering station](../hbm/soldering-station.md), but requires a vacuum to be used.
 
 ## Crafting
 
+The vacuum solderer is made in the [assembly machine](../hbm/assembly.md) using the following recipe:
+
+[Assembly Machine](../hbm/assembly.md)
+
 <MachineRecipe id="ntmspace:assembly_machine/vacuumcircuit" />
 
-## Progression
+## Usage
 
-- **Tier 1** opens the next group of bodies after the starter moons.
-- **Tier 2** incorporates gallium circuitry. Look for mineral deposits on Moho or Ike as you work toward gallium production.
-- **Tier 3** uses hafnium circuitry. Process niobium-bearing resources from Dres or Eve to work toward this upgrade and a trip to Laythe or Tekto.
+<WikiImage file="VmFjc29sZGVyX0dVSS5wbmc" />
 
-## Chip recipes
+The vacuum solderer's GUI.
 
-Place the listed ingredients in the wafer and circuit-board groups. Each card identifies which of its ingredients go in the wafer group.
+The GUI has 4 input slots: 1 for the [battery](../hbm/batteries.md) and 4 for the components. It also has 2 slots for upgrades (accepts Speed and Power-Saving upgrades).
 
-<MachineRecipe id="ntmspace:vacuum_circuit/processt1" />
+To operate the machine, first power it either with a battery or connect it to a power source with [red copper cables](../hbm/red-copper-cable.md). Then simply insert the desired components and the machine will begin functioning. In order to operate, it must be in a place without an atmosphere, such as the [Mun](solar-system.md#mun).
 
-<MachineRecipe id="ntmspace:vacuum_circuit/processt2" />
+## Wiki attribution
 
-<MachineRecipe id="ntmspace:vacuum_circuit/processt3" />
+[Vacuum Solderer (NTM: Space)](https://nucleartech.wiki/wiki/Vacuum_Solderer_%28NTM:_Space%29) · [Revision 24203](https://nucleartech.wiki/w/index.php?oldid=24203) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Vacuum_Solderer_%28NTM%3A_Space%29&action=history)
 
-See [planetary materials](planetary-materials.md) for sources of these ingredients.
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
 
-[Vacuum Solderer in the NTM: Space overview](https://nucleartech.wiki/wiki/NTM%3A_Space#New_Machines) and [Solar System](https://nucleartech.wiki/wiki/Solar_System_%28NTM%3A_Space%29).
+Image credits
 
-Wiki image credits · [Vacuum Solderer, uploaded by Mellow](https://nucleartech.wiki/wiki/File:Machine_Vacuum_Solderer.png)
+- [Vacsolder render.png](https://nucleartech.wiki/wiki/File:Vacsolder_render.png) · Iamnotmega · CC BY-SA 4.0
+- [Vacsolder GUI.png](https://nucleartech.wiki/wiki/File:Vacsolder_GUI.png) · Iamnotmega · CC BY-SA 4.0
+- [Slot Cleaned Mineral Crystals.png](https://nucleartech.wiki/wiki/File:Slot_Cleaned_Mineral_Crystals.png)

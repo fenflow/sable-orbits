@@ -1,36 +1,91 @@
 ---
 navigation:
-  title: Personal life support and oxygen tanks
+  title: "Life Support (NTM: Space)"
   parent: sableorbits:space/index.md
   position: 70
 item_ids:
-  - ntmspace:oxy_plss
+  - ntmspace:air_scrubber
+  - ntmspace:air_vent
+  - ntmspace:algae_film
+  - ntmspace:hydrobay
   - ntmspace:lox_tank
+  - ntmspace:oxy_plss
+  - ntmspace:saltleaf
 ---
-# Personal life support and oxygen tanks
 
-The Primary Life Support System (PLSS) supplies breathing oxygen on spacewalks and on bodies with insufficient breathable atmosphere. Install it in a compatible armor set using the Armor Modification Table. It begins using its stored oxygen when you need it. Check your entire suit and remaining oxygen before leaving your cabin.
+# Life Support (NTM: Space)
 
-![PLSS](../figures/slot_plss.png)
+Surviving in the inhospitable environments found in outer space requires either specialized equipment and well sealed armor, or a pressurized environment.
 
-## Crafting
+## Primary Life Support System (PLSS)
 
-The shaped PLSS recipe uses 2 aluminium plates, a steel tank, a basic circuit and 2 rubber ingots.
+The primary life support system, also known as a **PLSS**, is the main way of enabling survival on spacewalks and on the surface of other [planets and moons](solar-system.md). When in an environment where a player can't breathe unassisted, it will automatically activate, draining 1 mB of oxygen every half a second, providing over 2 hours of breathable air.
 
-<Recipe id="ntmspace:oxy_plss" fallbackText="" />
+### Crafting
 
-The Oxygen Tank uses 2 steel plates, 2 steel bolts and an ingredient that supplies 1,000 mB of oxygen through the HBM component crafting recipe.
+A PLSS can be crafted in a [crafting table](https://minecraft.wiki/w/Crafting_Table) with the following recipe:
 
-## Compatible armor
+<Recipe id="ntmspace:oxy_plss" />
 
-The wiki lists the Steam Suit, T45 Power Armor, Steel Ranger Armor, AJR, Remnants Power Armor, M1TTY suit, HEV Mark IV, Fau, DNT and Trenchmaster sets as examples. Check the Armor Modification Table for your set’s available slots.
+### Compatible Armors
 
-## Usage
+The PLSS can be combined with most [armors](https://nucleartech.wiki/wiki/Armors) in an [armor modification table](../hbm/armor-modifications.md), the compatible armors are as follows:
 
-Refill equipped armor from a carried Oxygen Tank or by standing at a Refueling Station configured for oxygen. You can also refill the relevant armor item in the output slot of a compatible oxygen tank or barrel. In thin air, the system starts supplying oxygen automatically. Wear the complete compatible suit and pack a spare charge for long journeys.
+- Steam Suit
+- T45 Power Armor
+- Steel Ranger Armor
+- AJR Power Armor
+- Remnants Power Armor
+- M1TTY Environment Suit
+- HEV Mark IV
+- Fau Armor
+- DNT Nano Suit
+- Trenchmaster Armor
 
-For a place where everyone can breathe indoors, build a sealed [ventilated cabin](air-vent.md). Some destinations pose additional hazards. Eve, for example, calls for corrosion protection as well as a breathing supply.
+### Usage
 
-[Life Support](https://nucleartech.wiki/wiki/Life_Support_%28NTM%3A_Space%29) and [Solar System](https://nucleartech.wiki/wiki/Solar_System_%28NTM%3A_Space%29#Eve).
+Once a PLSS has been crafted and fitted to a compatible armor, it must be filled with [oxygen](../fluids/liquid-oxygen.md). It can be filled by either placing it in the output slot of a [tank or barrel](../hbm/fluids.md) filled with oxygen, by standing in front of a [refueling station](../hbm/refueling-station.md) set to oxygen, or by using an **oxygen tank** while wearing the armor.
 
-Wiki image credits · [PLSS, uploaded by Mellow](https://nucleartech.wiki/wiki/File:Slot_PLSS.png)
+An oxygen tank can be crafted with the following recipe:
+
+## Air Vent
+
+In order to make an entirely enclosed space safe to breathe within, an **air vent** can be placed and supplied with a constant stream of [oxygen](../fluids/liquid-oxygen.md). Air vents will consume 400 mB/s of oxygen until a room is fully pressurized at 0.2 atm, sufficient for breathing unassisted (only one is necessary, you don't need a full 1atm to survive!).
+
+The room will be fully pressurized once the entire volume of the room is filled, requiring 1mB of oxygen per block. Once the room is pressurized, it will only consume a continuous trickle, consuming 10 mB/s of oxygen on average.
+
+In order to enter/leave the pressurized room, it is desirable to create an airlock, so you don't lose an entire base worth of oxygen every time you open the door. All [animated NTM doors](../hbm/doors.md) are considered sealed, which means they can be used to create an airlock. Vanilla doors will not work to seal rooms!
+
+Air breathing machines will operate as expected within a pressurized room, however, note that they will increase oxygen consumption of the air vent, and with a high enough load will decrease the total pressure of the room, so be careful with those 10 mB/t [fluid burners](../hbm/fluid-burner.md)!
+
+### Crafting
+
+Air vents can be crafted in a crafting table with the following recipe:
+
+<Recipe id="ntmspace:air_vent" />
+
+### Regenerating Oxygen
+
+Regenerating oxygen on [orbital stations](native-orbital-station.md) is quite simple. There exist specialized algae films that, while effective, can only hold their shape in microgravity (see: orbit). On any bodies with gravity however, oxygen can be recovered from carbon dioxide through the use of industrial greenhouses.
+
+In order to capture the [CO2](../fluids/carbon-dioxide.md) produced by air breathing machines or the regular trickle rate, a CO2 scrubber will be required, which is crafted like so:
+
+<MachineRecipe id="ntmspace:assembly_machine/airscrubber" />
+
+The CO2 produced by this machine can then be piped into a microgravity algae film, which is crafted with saltleaf from [Laythe](solar-system.md#laythe) like so:
+
+<MachineRecipe id="ntmspace:assembly_machine/algaefilm" />
+
+This will produce oxygen, which can be piped back into the air vent for a continuous loop. Note that air lost from airlock cycling will not be recovered.
+
+In cases where the algae film is not viable, industrial greenhouses can be used to convert CO2 continuously into O2, and also produce food to eat at the same time. This machine is crafted like so:
+
+<MachineRecipe id="ntmspace:assembly_machine/hydrobay" />
+
+About 16 of these growing continuously can replenish a single air vent worth of atmosphere, or just one if provided with fertilizer.
+
+## Wiki attribution
+
+[Life Support (NTM: Space)](https://nucleartech.wiki/wiki/Life_Support_%28NTM:_Space%29) · [Revision 14986](https://nucleartech.wiki/w/index.php?oldid=14986) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Life_Support_%28NTM%3A_Space%29&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).

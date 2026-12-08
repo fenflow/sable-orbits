@@ -1,54 +1,50 @@
 ---
 navigation:
-  title: "Chemical Plant and electrolyser"
+  title: "Chemical Plant"
   parent: sableorbits:hbm/index.md
   position: 100
 item_ids:
   - hbm:machine_chemical_plant
-  - hbm:machine_mixer
-  - hbm:machine_electrolyser
 ---
 
-# Chemical Plant and electrolyser
+# Chemical Plant
 
-The Chemical Plant converts items and fluids into compounds used throughout processing and manufacturing. Its three fluid-input tanks take up to 24,000 mB each, with three separate spaces for solid ingredients.
+<WikiImage file="TWFjaGluZV9DaGVtaWNhbF9QbGFudC5wbmc" />
 
-![Chemical Plant](../figures/machine_chemical_plant.png)
+A chemical plant.
 
-## Chemical Plant
+The **Chemical Plant** is an [essential](https://nucleartech.wiki/wiki/Category:Fundamental_machines) machine needed for several processes such as, turning fluids into other fluids, synthesis of different compounds, etc. It has three fluid inputs (capacity of 24,000 mB each) and three item inputs.
 
-### Crafting
+Like the [assembly machine](assembly.md), blueprints are only required for special recipes (see Usage).
+
+## Crafting
+
+[Assembly Machine](assembly.md)
 
 <MachineRecipe id="hbm:assembly_machine/chemplant" />
 
-### Usage
+It also has an alternative recipe in [expensive mode](expensive-mode.md):
 
-1. Connect the [plant to power](power.md) and choose the recipe in its GUI. For discovery recipes, install the corresponding blueprint before looking for the recipe.
-2. Match each fluid's port or container to the fluid and amount in the preview. Fill the item-input positions or connect an [item carrier](automation.md).
-3. Give the resulting items and fluids separate clear routes. If a recipe stalls with all inputs present, inspect the output buffers and confirm the recipe, power, and fluid filter.
-4. Fit power-saving, speed, or overdrive [upgrades](upgrades.md) supported by the machine when the rest of the line can supply them.
+[Assembly Machine](assembly.md)
 
-### Example process
+<MachineRecipe id="hbm:assembly_machine/chemplantalt" />
 
-<MachineRecipe id="hbm:chemical_plant/polymer" />
+## Usage
 
-## Industrial Mixer
+Power it with [electricity](power.md), then select a chemistry template from within the GUI. A template slot is available for discoverable recipes. Once the machine has been configured and powered, insert fluids and items either via the GUI or with fluid ducts and [conveyors](automation.md).
 
-<Recipe id="hbm:machine_mixer" fallbackText="" />
+Like the assembly machine, some recipes require [blueprints](blueprint-booklet.md) in order to work.
 
-Set the desired output using a Fluid Identifier in the output-side configuration slot. Provide either one item and one or two liquids, or the combination specified in the recipe. The alternate-recipe button switches between recipes that produce the same liquid. Useful products include fracking solution, biofuel made with a suitable plant or fish oil, and engine lubricant. Check the selected route before assigning feeder tanks.
+## Notes
 
-## Electrolysis Machine
+- Accepts energy saving (blue), speed (red) and overdrive (black) [upgrades](upgrades.md).
 
-### Crafting
+## Wiki attribution
 
-<MachineRecipe id="ntmspace:assembly_machine/electrolyzer" />
+[Chemical Plant](https://nucleartech.wiki/wiki/Chemical_Plant) · [Revision 24157](https://nucleartech.wiki/w/index.php?oldid=24157) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Chemical_Plant&action=history)
 
-### Usage
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
 
-- **Fluid separation** takes a compatible liquid and produces two fluid outputs. Keep the hydrogen and oxygen channels separate if using a recipe that splits water.
-- **Ore recovery** uses nitric acid to process crystals from ores or the [Ore Acidizer](ore-processing.md). The green outlet carries the main molten product and the red outlet carries a secondary molten product to [foundry equipment](foundry.md). A third byproduct can appear as an item, often a small amount of lithium.
+Image credits
 
-[HBM's Nuclear Tech Wiki · Chemical Plant](https://nucleartech.wiki/wiki/Chemical_Plant) · [Industrial Mixer](https://nucleartech.wiki/wiki/Industrial_Mixer) · [Electrolysis Machine](https://nucleartech.wiki/wiki/Electrolysis_Machine)
-
-Wiki image credits · [Chemical Plant, uploaded by Mellow](https://nucleartech.wiki/wiki/File:Machine_Chemical_Plant.png)
+- [Machine Chemical Plant.png](https://nucleartech.wiki/wiki/File:Machine_Chemical_Plant.png) · Mellow · CC BY-SA 4.0

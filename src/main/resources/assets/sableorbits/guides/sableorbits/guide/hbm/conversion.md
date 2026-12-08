@@ -1,42 +1,74 @@
 ---
 navigation:
-  title: "Liquefaction and solidification"
+  title: "Industrial Liquefaction Machine"
   parent: sableorbits:hbm/index.md
   position: 240
 item_ids:
   - hbm:machine_liquefactor
-  - hbm:machine_solidifier
-  - hbm:ingot_polymer
-  - hbm:ingot_bakelite
-  - hbm:ingot_rubber
-  - hbm:ingot_biorubber
-  - hbm:ingot_pvc
 ---
 
-# Liquefaction and solidification
+# Industrial Liquefaction Machine
 
-The Industrial Liquefaction Machine turns an item ingredient into a fluid for pipes and tanks. The Industrial Solidification Machine takes liquid inputs and makes a discrete item.
+<WikiImage file="TGlxdWVmYWN0b3JfcmVuZGVyLnBuZw" />
 
-![Liquefactor render](../figures/liquefactor_render.png)
+Industrial liquefaction machine
+
+<WikiImage file="R1VJX0xpcXVlZmFjdG9yLnBuZw" />
+
+The GUI of the liquefaction machine.
+
+*See also: [Industrial Solidification Machine](industrial-solidification-machine.md)*
+
+> *Powerful universal machine to turn items into fluids. Comes with versatile catalytic components, heating elements and a built-in hydrator for petrochemical liquefaction.*
+
+The **Industrial Liquefaction Machine** (sometimes liquefication machine or simply the liquefactor) is a simple, general use machine for the liquefaction of various solids through varying means, such as melting or hydrating, as the tooltip advertises. It is the opposite of the [industrial solidification machine](industrial-solidification-machine.md).
 
 ## Crafting
 
+The liquefactor can be made in the assembly machine:
+
+[Assembly Machine](assembly.md)
+
 <MachineRecipe id="hbm:assembly_machine/liquefactor" />
 
-<MachineRecipe id="hbm:assembly_machine/solidifier" />
+## Usage
 
-## Liquefaction
+The liquefactor takes an item input and processes it into a fluid.
 
-Place the item in the input and connect a tank rated for the fluid in the recipe. Give the machine HE and room for the output to leave. The liquefactor supplies [reactor](reactors.md) coolants such as liquid lead, liquid sodium and MUG Root Beer. Different recipes can make lava from stone, or produce oil products such as coal oil and bitumen. The wiki also documents a lava-to-cobblestone loop using the [Chemical Plant](chemistry.md).
+It is functionally the exact opposite of an industrial solidifier.
 
-<MachineRecipe id="ntmspace:liquefaction/cobblestone" />
+Its most important use is in producing potent coolants like [liquid lead](../fluids/liquid-lead.md), [liquid sodium](../fluids/liquid-sodium.md) and [mug root beer](../fluids/mug-root-beer.md) that can be used in high power reactors including the [PWR](pwr.md) and even the [ICF](inertial-confinement-fusion-reactor.md):
 
-## Solidification
+Industrial Liquefaction Machine
 
-Connect the input fluid to a compatible port, set the relevant filter, and keep the item output available for collection. Use this machine in [petroleum processing](petroleum.md) where a recipe turns a fluid fraction into a solid product. Recipe selection determines the required fluid and quantity, so check the displayed ingredient before sharing an input line between multiple processes.
+<MachineRecipe id="hbm:liquefaction/tag_c_dusts_sodium" />
 
-<MachineRecipe id="hbm:solidification/aromatics" />
+<MachineRecipe id="ntmspace:liquefaction/log" />
 
-[HBM's Nuclear Tech Wiki · Industrial Liquefaction Machine](https://nucleartech.wiki/wiki/Industrial_Liquefaction_Machine) · [Petroleum Processing](https://nucleartech.wiki/wiki/Guide%3A_Petroleum_Processing)
+The liquefaction machine can also melt various stones into lava which can be used with a chemical plant to generate cobblestone, thus eliminating the requirement of an external mod to automate cobblestone generation:
 
-Wiki image credits · [Liquefactor render, uploaded by UFFR](https://nucleartech.wiki/wiki/File:Liquefactor_render.png)
+Industrial Liquefaction Machine
+
+Other significant uses include [bitumen](../fluids/bitumen.md), [coal oil](../fluids/coal-oil.md) and [ethanol](../fluids/ethanol.md) production:
+
+Industrial Liquefaction Machine
+
+<MachineRecipe id="hbm:liquefaction/hbm_oil_tar_coal" />
+
+## Gallery
+
+<WikiImage file="TGlxdWVmYWN0b3ItY29uY3JldGUucG5n" />
+
+A liquefaction machine used in a cobblestone generator that operates a concrete factory.
+
+## Wiki attribution
+
+[Industrial Liquefaction Machine](https://nucleartech.wiki/wiki/Industrial_Liquefaction_Machine) · [Revision 23709](https://nucleartech.wiki/w/index.php?oldid=23709) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Industrial_Liquefaction_Machine&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [GUI Liquefactor.png](https://nucleartech.wiki/wiki/File:GUI_Liquefactor.png) · Systemcombine · CC BY-SA 4.0
+- [Liquefactor-concrete.png](https://nucleartech.wiki/wiki/File:Liquefactor-concrete.png) · Systemcombine · CC BY-SA 4.0
+- [Liquefactor render.png](https://nucleartech.wiki/wiki/File:Liquefactor_render.png) · UFFR

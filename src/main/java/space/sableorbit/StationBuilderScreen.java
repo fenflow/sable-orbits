@@ -1,5 +1,7 @@
 package space.sableorbit;
 
+import com.google.common.primitives.Ints;
+import com.hbm.blocks.generic.BlockLoot.LootItem;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -9,8 +11,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -18,10 +22,16 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 final class StationBuilderScreen extends Screen {
+    private static final int ACTION_ROW_HEIGHT = 21;
+    private static final int ACTION_SCROLL_GUTTER = 9;
+    private static final int WORKSHOP_HEIGHT = 252;
+    private static String lastTemplate;
+
     private record Label(String text, int x, int y, int color) {}
     record Choice(String title, String value, ItemStack icon) {
         Choice(String title, String value) { this(title, value, ItemStack.EMPTY); }
@@ -39,10 +49,16 @@ final class StationBuilderScreen extends Screen {
 
     private final StationBuilder.Open packet;
     private final CompoundTag data;
+    private final boolean nativePile;
     private final List<RadiusEditor> radii = new ArrayList<>();
     private final List<ItemStack> reward = new ArrayList<>();
+    private final List<LootItem> pileItems = new ArrayList<>();
+    private final List<EditBox> pileOffsetInputs = new ArrayList<>(3);
     private final List<Label> labels = new ArrayList<>();
+    private final List<Button> actionButtons = new ArrayList<>();
     private int selected;
+    private int firstAction;
+    private int actionRows;
     private int radiusIndex;
     private int fieldPage;
     private int left;
@@ -50,38 +66,41 @@ final class StationBuilderScreen extends Screen {
     private int panelWidth;
     private int panelHeight;
     private int footer;
-    private boolean exportPreview;
-    private static String lastTemplate = "workshop:wreck";
-    private static String lastBody = "kerbin";
-    private static String lastKind = "loose";
-    private static String lastExportPreview;
-    private String template = lastTemplate;
-    private String body = lastBody;
-    private String kind = lastKind;
+    private int workshopScroll;
+    private int workshopLayoutHeight;
+    private int noticeHeight;
+    private String template;
     private ItemStack display = ItemStack.EMPTY;
 
     private StationBuilderScreen(StationBuilder.Open packet) {
         super(Component.literal(switch (packet.editor()) {
             case StationBuilder.Open.TRIGGER -> "Proximity trigger";
-            case StationBuilder.Open.SALVAGE -> "Salvage and loot";
+            case StationBuilder.Open.SALVAGE -> packet.data().getBoolean("NativePile") ? "HBM loot pile" : "Salvage and loot";
             default -> "Station workshop";
         }));
         this.packet = packet;
         data = packet.data().copy();
-        exportPreview = exportKey().equals(lastExportPreview);
+        nativePile = data.getBoolean("NativePile");
+        template = lastTemplate;
+        if (template == null) template = data.contains("TemplateId", Tag.TAG_STRING) ? data.getString("TemplateId") : "workshop:template";
         if (packet.editor() == StationBuilder.Open.TRIGGER) StationTrigger.readRules(data).forEach(rule -> radii.add(new RadiusEditor(rule)));
         if (packet.editor() == StationBuilder.Open.SALVAGE && Minecraft.getInstance().level != null) {
             var registries = Minecraft.getInstance().level.registryAccess();
-            for (var item : data.getList("Reward", Tag.TAG_COMPOUND)) {
-                if (item instanceof CompoundTag stack) reward.add(ItemStack.parseOptional(registries, stack));
+            if (nativePile) {
+                pileItems.addAll(StationLootPiles.readItems(data, registries));
+            } else {
+                for (var item : data.getList("Reward", Tag.TAG_COMPOUND)) {
+                    if (item instanceof CompoundTag stack) reward.add(ItemStack.parseOptional(registries, stack));
+                }
+                display = ItemStack.parseOptional(registries, data.getCompound("Display"));
             }
-            display = ItemStack.parseOptional(registries, data.getCompound("Display"));
         }
     }
 
     static void open(StationBuilder.Open packet) {
         switch (packet.editor()) {
-            case StationBuilder.Open.ASSEMBLY -> Minecraft.getInstance().setScreen(new StationAssemblyScreen(packet));
+            case StationBuilder.Open.ASSEMBLY -> Minecraft.getInstance().setScreen(StationAssemblyScreen.create(packet));
+            case StationBuilder.Open.EXPORT -> Minecraft.getInstance().setScreen(new StationExportScreen(packet));
             case StationBuilder.Open.LOOT, StationBuilder.Open.LOOT_REPLY -> StationLootScreen.receive(packet);
             case StationBuilder.Open.WORKSHOP, StationBuilder.Open.TRIGGER, StationBuilder.Open.SALVAGE ->
                 Minecraft.getInstance().setScreen(new StationBuilderScreen(packet));
@@ -92,6 +111,8 @@ final class StationBuilderScreen extends Screen {
     @Override protected void init() {
         clearWidgets();
         labels.clear();
+        actionButtons.clear();
+        pileOffsetInputs.clear();
         panelWidth = Math.min(464, width - 12);
         panelHeight = Math.min(260, height - 12);
         left = (width - panelWidth) / 2;
@@ -103,104 +124,139 @@ final class StationBuilderScreen extends Screen {
     }
 
     private void workshop() {
-        label("Choose a tool, then click in the world", left + 12, top + 25);
-        int half = panelWidth / 2 - 16;
-        int row = 0;
-        for (var mode : StationBuilder.Mode.values()) {
-            if (mode == StationBuilder.Mode.PLACE_DRAFT || mode == StationBuilder.Mode.PICK_ASSEMBLY) continue;
-            int x = left + 12 + (row % 2) * (half + 8);
-            int y = top + 38 + (row / 2) * 22;
-            button(mode.label, x, y, half, () -> {
-                data.putString("Mode", mode.name());
-                save();
-            });
-            row++;
-        }
+        panelWidth = Math.min(440, width - 12);
+        workshopLayoutHeight = Math.min(WORKSHOP_HEIGHT, Math.max(232, height - 10));
+        String notice = data.getString("Notice");
+        noticeHeight = notice.isBlank() ? 0 : font.split(Component.literal(notice), panelWidth - 24).size() * font.lineHeight + 6;
+        panelHeight = workshopLayoutHeight + noticeHeight;
+        left = (width - panelWidth) / 2;
+        workshopScroll = Math.clamp(workshopScroll, 0, Math.max(0, panelHeight + 8 - height));
+        top = Math.max(4, (height - panelHeight) / 2) - workshopScroll;
         int x = left + 12;
-        int y = top + 112;
-        int nameSize = panelWidth - 24;
-        label("Template ID", x, y);
-        input(template, x, y + 11, nameSize - 161, 128, this::setTemplate);
-        button("Browse", x + nameSize - 157, y + 11, 54, this::browseTemplates);
-        button("Place for editing", x + nameSize - 99, y + 11, 99, () -> {
-            var id = ResourceLocation.tryParse(template);
-            if (id == null) { notice("Enter a valid template ID."); return; }
-            data.putString("PlaceTemplate", id.toString());
-            save();
-        }).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-            "Click beside the first corner. Blocks and fluids inside the draft bounds will be replaced.")));
-        int buttonWidth = (panelWidth - 36) / 4;
-        y += 36;
-        button("Validate", x, y, buttonWidth, () -> command("validate", true));
-        button("Save draft", x + buttonWidth + 4, y, buttonWidth, () -> templateCommand("save", true));
-        button("Test moving", x + (buttonWidth + 4) * 2, y, buttonWidth, () -> playtest("loose"))
-            .setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Hold Shift to test the saved template ID")));
-        button("Test falling", x + (buttonWidth + 4) * 3, y, buttonWidth, () -> playtest("falling"))
-            .setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Hold Shift to test the saved template ID")));
-        y += 25;
-        label("Body", x, y + 5);
-        input(body, x + 29, y, Math.max(60, (panelWidth - 282)), 64, value -> { body = value; lastBody = value; exportPreview = false; });
-        button(kind.equals("loose") ? "Orbital" : "Falling", left + panelWidth - 202, y, 58, () -> {
-            kind = kind.equals("loose") ? "falling" : "loose";
-            lastKind = kind;
-            exportPreview = false;
-            init();
-        });
-        button(exportPreview ? "Export datapack" : "Preview export", left + panelWidth - 139, y, 127, () -> {
-            var id = ResourceLocation.tryParse(template);
-            if (id == null || !body.matches("[a-z0-9_.-]+")) {
-                notice("Enter a namespaced template ID and an NTM body name.");
-                return;
-            }
-            boolean exporting = exportPreview;
-            lastExportPreview = exporting ? null : exportKey();
-            command((exporting ? "export " : "preview_export ") + id + " " + body + " " + kind, true);
-        });
-        button("Reset test", x, footer, 73, () -> command("reset", true));
-        button("Leave test", x + 77, footer, 73, () -> command("leave", true));
-        button("Loot tables", x + 154, footer, 79, () -> {
-            data.putString("LootOp", "open"); save();
-        });
-        button("Assembly", x + 237, footer, 65, () -> {
-            data.putBoolean("OpenAssembly", true); save();
-        });
-        button("Close", left + panelWidth - 55, footer, 43, this::onClose);
+        int span = panelWidth - 24;
+        int edge = x + span;
+        int corners = span * 2 / 5;
+        int tools = span * 3 / 5;
+        int actionsX = x + tools + 8;
+        int actionsWidth = edge - actionsX;
+        boolean editing = data.getBoolean("Editing");
+        boolean playtest = data.getBoolean("Playtest");
+
+        button("Assembly", edge - 75, top + 5, 75, () -> workshopRequest("OpenAssembly", true))
+            .setTooltip(tip("Open the assembly editor"));
+        section("Templates", x, workshopRow(28));
+        int templateY = workshopRow(40);
+        var name = input(template, x, templateY, span - 174, 128, this::setTemplate);
+        name.setMessage(Component.literal("Template ID"));
+        name.setHint(Component.literal("workshop:template"));
+        name.setTooltip(tip("Template ID"));
+        button("Browse", edge - 170, templateY, 49, this::browseTemplates);
+        button("Save .nbt", edge - 117, templateY, 54, () -> workshopOperation("save", true))
+            .setTooltip(tip("Save the two-corner selection under this template ID"));
+        button("Place .nbt", edge - 59, templateY, 59, this::placeTemplate)
+            .setTooltip(tip("Click a block face to place the saved template. Blocks and fluids inside its bounds will be replaced."));
+
+        tool("Select 1st corner", x, workshopRow(62), corners, StationBuilder.Mode.FIRST, "Click a block to start the selection");
+        tool("Select 2nd corner", x, workshopRow(84), corners, StationBuilder.Mode.SECOND, "Click a block to finish the selection");
+        button("Add .nbt to an assembly", x + corners + 8, workshopRow(62), span - corners - 8,
+            () -> workshopOperation("add_template", true))
+            .setTooltip(tip("Add the saved template as a separate hull in the active assembly"));
+
+        button("Validate", actionsX, workshopRow(84), actionsWidth, () -> workshopOperation("validate", false))
+            .setTooltip(tip("Check the saved template, or the current selection if the ID has no saved template"));
+        if (playtest) {
+            button("Leave test", actionsX, workshopRow(106), actionsWidth, () -> workshopOperation("leave_test", false));
+            button("Reset test", actionsX, workshopRow(128), actionsWidth, () -> workshopOperation("reset_test", false));
+        } else {
+            var testHelp = tip("Test the saved template, or the current selection if the ID has no saved template");
+            button("Test in orbit", actionsX, workshopRow(106), actionsWidth, () -> workshopOperation("test_orbit", false)).setTooltip(testHelp);
+            button("Test falling", actionsX, workshopRow(128), actionsWidth, () -> workshopOperation("test_falling", false)).setTooltip(testHelp);
+        }
+        button(editing ? "Leave assembly" : "Enter assembly", actionsX, workshopRow(153), actionsWidth,
+            () -> workshopOperation(editing ? "leave" : "enter", false));
+
+        section("Tools", x, workshopRow(109));
+        tool("Convert block or multiblock", x, workshopRow(120), tools, StationBuilder.Mode.PROP,
+            "Click a block or multiblock to convert it to salvage and set its reward");
+        tool("Place loot pile", x, workshopRow(142), tools, StationBuilder.Mode.PILE,
+            "Click a block face to choose items for an HBM loot pile");
+        tool("Place floating-item salvage", x, workshopRow(164), tools, StationBuilder.Mode.ITEM_PROP,
+            "Hold the display item in your off hand, then click a block face and set its reward");
+        int markWidth = 68;
+        tool("Edit or mark", x, workshopRow(186), markWidth, StationBuilder.Mode.EDIT,
+            "Click an authoring block to edit it, or sneak-click to mark a target");
+        button("Create loot table", x + markWidth + 4, workshopRow(186), tools - markWidth - 4,
+            () -> workshopRequest("LootOp", "open"));
+
+        section("Final export", x, workshopRow(212));
+        button("Export .nbt to the orbital pack", x, workshopRow(224), Math.min(span, 204),
+            () -> workshopOperation("export_menu", true));
     }
 
-    private void setTemplate(String value) {
-        template = value;
-        lastTemplate = value;
-        exportPreview = false;
+    private int workshopRow(int y) { return top + noticeHeight + y * workshopLayoutHeight / WORKSHOP_HEIGHT; }
+
+    private void section(String text, int x, int y) { labels.add(new Label(text, x, y, 0xFFFFFFFF)); }
+
+    private void tool(String label, int x, int y, int width, StationBuilder.Mode mode, String help) {
+        var tool = button(label, x, y, width, () -> workshopRequest("Mode", mode.name()));
+        tool.setTooltip(tip(help));
+        tool.setTooltipDelay(java.time.Duration.ofMillis(600));
     }
 
-    private void browseTemplates() {
+    private static Tooltip tip(String text) { return Tooltip.create(Component.literal(text)); }
+
+    private void setTemplate(String value) { template = lastTemplate = value; }
+
+    static List<Choice> templateChoices(CompoundTag data) {
         var entries = data.getList("Templates", Tag.TAG_STRING);
-        var choices = new ArrayList<Choice>();
+        var choices = new ArrayList<Choice>(entries.size());
         for (int i = 0; i < entries.size(); i++) {
             var id = entries.getString(i);
             choices.add(new Choice(id, id));
         }
-        choose("Saved structures", choices, choice -> setTemplate(choice.value()));
+        return choices;
     }
 
-    private String exportKey() { return template + " " + body + " " + kind; }
-
-    private void playtest(String kind) {
-        if (hasShiftDown()) templateCommand("test " + kind, true);
-        else command("test " + kind, true);
+    private void browseTemplates() {
+        choose("Saved templates", templateChoices(data), choice -> setTemplate(choice.value()));
     }
 
-    private void templateCommand(String operation, boolean close) {
-        var id = ResourceLocation.tryParse(template);
-        if (id == null) notice("Enter a valid template ID.");
-        else command(operation + " " + id, close);
+    private void placeTemplate() {
+        var id = templateId();
+        if (id != null) workshopRequest("PlaceTemplate", id.toString());
     }
 
-    private void command(String operation, boolean close) {
-        if (minecraft != null && minecraft.getConnection() != null) {
-            minecraft.getConnection().sendCommand("sableorbits station workshop " + operation);
-        }
-        if (close) onClose();
+    private ResourceLocation templateId() {
+        var id = ResourceLocation.tryParse(template.strip());
+        if (id != null && !id.getPath().isEmpty()) return id;
+        notice("Enter a valid template ID.");
+        return null;
+    }
+
+    private void workshopOperation(String operation, boolean requiresId) {
+        var id = requiresId ? templateId() : null;
+        if (requiresId && id == null) return;
+        var request = new CompoundTag();
+        request.putString("WorkshopOp", operation);
+        request.putString("TemplateId", id == null ? template.strip() : id.toString());
+        sendWorkshop(request);
+    }
+
+    private void workshopRequest(String key, String value) {
+        var request = new CompoundTag();
+        request.putString(key, value);
+        sendWorkshop(request);
+    }
+
+    private void workshopRequest(String key, boolean value) {
+        var request = new CompoundTag();
+        request.putBoolean(key, value);
+        sendWorkshop(request);
+    }
+
+    private void sendWorkshop(CompoundTag request) {
+        PacketDistributor.sendToServer(new StationBuilder.Save(packet.token(), request));
+        onClose();
     }
 
     private void trigger() {
@@ -251,7 +307,7 @@ final class StationBuilderScreen extends Screen {
         }
         y += 28;
         int column = Math.min(153, panelWidth * 2 / 5);
-        int actionRows = Math.max(2, Math.min(5, (footer - y - 45) / 21));
+        actionRows = Math.max(2, Math.min(5, (footer - y - 45) / ACTION_ROW_HEIGHT));
         button("Add action", x, y, column, () -> {
             var choices = new ArrayList<Choice>();
             for (var type : StationAction.Type.values()) choices.add(new Choice(type.label(), type.name()));
@@ -259,8 +315,7 @@ final class StationBuilderScreen extends Screen {
                 if (actions.size() >= StationTrigger.MAX_ACTIONS) return;
                 var type = StationAction.Type.valueOf(choice.value());
                 actions.add(new StationAction(type, type.defaults()));
-                selected = actions.size() - 1;
-                fieldPage = 0;
+                selectAction(actions.size() - 1);
             });
         }).active = actions.size() < StationTrigger.MAX_ACTIONS;
         if (actions.isEmpty()) {
@@ -269,27 +324,55 @@ final class StationBuilderScreen extends Screen {
             return;
         }
         selected = Math.clamp(selected, 0, actions.size() - 1);
-        int first = Math.max(0, Math.min(selected, actions.size() - actionRows));
-        for (int i = first; i < Math.min(first + actionRows, actions.size()); i++) {
-            int index = i;
-            var text = (i == selected ? "› " : "") + (i + 1) + ". " + actions.get(i).type().label();
-            button(font.plainSubstrByWidth(text, column - 6),
-                x, y + 22 + (i - first) * 21, column, () -> { selected = index; fieldPage = 0; init(); });
+        firstAction = Math.clamp(firstAction, 0, Math.max(0, actions.size() - actionRows));
+        int rowWidth = actions.size() > actionRows ? column - ACTION_SCROLL_GUTTER : column;
+        for (int row = 0; row < Math.min(actionRows, actions.size()); row++) {
+            int index = row;
+            actionButtons.add(button("", x, y + 22 + row * ACTION_ROW_HEIGHT, rowWidth, () -> {
+                selectAction(firstAction + index);
+                init();
+            }));
         }
-        int controls = y + 22 + actionRows * 21;
+        refreshActionLabels(actions);
+        int controls = y + 22 + actionRows * ACTION_ROW_HEIGHT;
         button("↑", x, controls, 23, () -> move(-1)).active = selected > 0;
         button("↓", x + 25, controls, 23, () -> move(1)).active = selected + 1 < actions.size();
         button("×", x + 51, controls, 20, () -> {
-            actions.remove(selected); fieldPage = 0; init();
+            actions.remove(selected);
+            selectAction(Math.min(selected, Math.max(0, actions.size() - 1)));
+            init();
         }).setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Remove action")));
-        button("‹", x + column - 46, controls, 21, () -> { selected--; fieldPage = 0; init(); }).active = selected > 0;
-        button("›", x + column - 21, controls, 21, () -> { selected++; fieldPage = 0; init(); }).active = selected + 1 < actions.size();
+        button("‹", x + column - 46, controls, 21, () -> { selectAction(selected - 1); init(); }).active = selected > 0;
+        button("›", x + column - 21, controls, 21, () -> { selectAction(selected + 1); init(); }).active = selected + 1 < actions.size();
         actionFields(actions.get(selected), x + column + 12, y, panelWidth - column - 36);
         finishButtons();
     }
 
+    private void refreshActionLabels(List<StationAction> actions) {
+        for (int row = 0; row < actionButtons.size(); row++) {
+            int index = firstAction + row;
+            var action = actions.get(index);
+            var button = actionButtons.get(row);
+            String caption = (index == selected ? "› " : "") + (index + 1) + ". " + action.type().label();
+            String visible = font.plainSubstrByWidth(caption, button.getWidth() - 6);
+            button.setMessage(Component.literal(visible));
+            button.setTooltip(visible.equals(caption) ? null : Tooltip.create(Component.literal(caption)));
+        }
+    }
+
+    private void selectAction(int index) {
+        selected = index;
+        fieldPage = 0;
+        revealSelectedAction();
+    }
+
+    private void revealSelectedAction() {
+        firstAction = Math.clamp(firstAction, Math.max(0, selected - actionRows + 1), selected);
+    }
+
     private void selectRadius(int index) {
         radiusIndex = index;
+        firstAction = 0;
         selected = 0;
         fieldPage = 0;
         init();
@@ -331,6 +414,7 @@ final class StationBuilderScreen extends Screen {
         var action = actions.remove(selected);
         selected += delta;
         actions.add(selected, action);
+        revealSelectedAction();
         init();
     }
 
@@ -472,48 +556,134 @@ final class StationBuilderScreen extends Screen {
         int x = left + 12;
         int y = top + 25;
         int available = panelWidth - 24;
-        label("Loot table (optional)", x, y);
-        input(data.getString("Loot"), x, y + 11, available - 60, 128, value -> data.putString("Loot", value));
-        button("Choose", x + available - 55, y + 11, 55,
-            () -> choose("Loot tables", lootOptions(data), choice -> data.putString("Loot", choice.value())));
-        y += 38;
+        if (!nativePile) {
+            label("Loot table (optional)", x, y);
+            input(data.getString("Loot"), x, y + 11, available - 60, 128, value -> data.putString("Loot", value));
+            button("Choose", x + available - 55, y + 11, 55,
+                () -> choose("Loot tables", lootOptions(data), choice -> data.putString("Loot", choice.value())));
+            y += 38;
+        }
+        int maxStacks = nativePile ? StationLootPiles.MAX_STACKS : 24;
+        int stackCount = nativePile ? pileItems.size() : reward.size();
         int addWidth = (available - 4) / 2;
-        button("Choose reward item", x, y, addWidth, () -> choose("Reward item", options("ITEM_ID"), choice -> reward.add(choice.icon().copy())))
-            .active = reward.size() < 24;
+        button(nativePile ? "Choose item" : "Choose reward item", x, y, addWidth,
+            () -> choose(nativePile ? "Pile item" : "Reward item", options("ITEM_ID"), choice -> addStack(choice.icon())))
+            .active = stackCount < maxStacks;
         button("Copy off-hand stack", x + addWidth + 4, y, available - addWidth - 4, () -> {
             if (minecraft.player != null && !minecraft.player.getOffhandItem().isEmpty()) {
-                reward.add(minecraft.player.getOffhandItem().copy());
-                selected = reward.size() - 1;
+                addStack(minecraft.player.getOffhandItem());
                 init();
-            } else notice("Hold the reward stack in your off hand before opening the editor.");
-        }).active = reward.size() < 24;
-        y += 26;
-        int rows = Math.max(1, (footer - y - 26) / 21);
-        if (!reward.isEmpty()) {
-            selected = Math.clamp(selected, 0, reward.size() - 1);
-            int first = Math.max(0, Math.min(selected, reward.size() - rows));
-            for (int i = first; i < Math.min(first + rows, reward.size()); i++) {
+            } else notice("Hold an item stack in your off hand before opening the editor.");
+        }).active = stackCount < maxStacks;
+        y += nativePile ? 37 : 26;
+        int rows = Math.max(1, (footer - y - (nativePile ? 58 : 26)) / 21);
+        if (stackCount > 0) {
+            if (nativePile) label("Count", x + available - 96, y - 11);
+            selected = Math.clamp(selected, 0, stackCount - 1);
+            int first = Math.max(0, Math.min(selected, stackCount - rows));
+            for (int i = first; i < Math.min(first + rows, stackCount); i++) {
                 int row = y + (i - first) * 21;
-                var stack = reward.get(i);
+                var stack = nativePile ? pileItems.get(i).stack() : reward.get(i);
                 int index = i;
-                button((i == selected ? "› " : "") + stack.getHoverName().getString(), x, row, available - 100,
-                    () -> { selected = index; init(); });
-                input(Integer.toString(stack.getCount()), x + available - 96, row, 30, 2,
-                    value -> number(value, amount -> reward.set(index, stack.copyWithCount(Math.clamp(amount, 1, 64)))));
-                button("Remove", x + available - 62, row, 62, () -> { reward.remove(index); init(); });
+                String name = (i == selected ? "› " : "") + stack.getHoverName().getString();
+                String visibleName = font.plainSubstrByWidth(name, available - 106);
+                var item = button(visibleName, x, row, available - 100, () -> { selected = index; init(); });
+                if (!name.equals(visibleName)) item.setTooltip(tip(stack.getHoverName().getString()));
+                int maxCount = nativePile ? stack.getMaxStackSize() : 64;
+                var count = input(Integer.toString(stack.getCount()), x + available - 96, row, 30, Integer.toString(maxCount).length(),
+                    value -> number(nativePile && value.isEmpty() ? "1" : value,
+                        amount -> setStack(index, stack.copyWithCount(Math.clamp(amount, 1, maxCount)))));
+                count.setMessage(Component.literal("Item count"));
+                if (nativePile) {
+                    count.setFilter(value -> {
+                        if (value.isEmpty()) return true;
+                        var amount = Ints.tryParse(value);
+                        return amount != null && amount >= 1 && amount <= maxCount;
+                    });
+                    count.setTooltip(tip("1 to " + maxCount + " per stack"));
+                }
+                button("Remove", x + available - 62, row, 62, () -> {
+                    if (nativePile) pileItems.remove(index);
+                    else reward.remove(index);
+                    init();
+                });
             }
             if (first > 0) button("‹", x, footer - 22, 24, () -> { selected--; init(); });
-            if (first + rows < reward.size()) button("›", x + 28, footer - 22, 24, () -> { selected++; init(); });
-        } else label("Add item stacks, a loot table, or both.", x, y);
-        if (!display.isEmpty()) {
+            if (first + rows < stackCount) button("›", x + 28, footer - 22, 24, () -> { selected++; init(); });
+        } else label(nativePile ? "Add at least one item stack." : "Add item stacks, a loot table, or both.", x, y);
+        if (nativePile) {
+            if (!pileItems.isEmpty()) pilePositions(x, footer - 47, available);
+            button("Randomize positions", x + available - 116, footer - 22, 116, () -> {
+                var random = RandomSource.create();
+                pileItems.replaceAll(item -> StationLootPiles.scatter(item.stack(), random));
+                init();
+            }).active = !pileItems.isEmpty();
+        } else if (!display.isEmpty()) {
             button("Change displayed item", left + panelWidth - 149, footer - 22, 137,
                 () -> choose("Displayed item", options("ITEM_ID"), choice -> display = choice.icon().copy()));
         }
         finishButtons();
     }
 
+    private void addStack(ItemStack stack) {
+        if (nativePile) {
+            pileItems.add(StationLootPiles.scatter(stack, RandomSource.create()));
+            selected = pileItems.size() - 1;
+        } else {
+            reward.add(stack.copy());
+            selected = reward.size() - 1;
+        }
+    }
+
+    private void setStack(int index, ItemStack stack) {
+        if (nativePile) {
+            var item = pileItems.get(index);
+            pileItems.set(index, new LootItem(stack, item.x(), item.y(), item.z()));
+        } else reward.set(index, stack);
+    }
+
+    private void pilePositions(int x, int y, int available) {
+        int itemIndex = selected;
+        var item = pileItems.get(itemIndex);
+        int column = (available + 8) / 3;
+        for (var axis : Direction.Axis.values()) {
+            int fieldX = x + axis.ordinal() * column;
+            double value = switch (axis) {
+                case X -> item.x();
+                case Y -> item.y();
+                case Z -> item.z();
+            };
+            label(axis.name() + " offset", fieldX, y - 11);
+            var field = input(Double.toString(value), fieldX, y, column - 8, 32, null);
+            field.setMessage(Component.literal(axis.name()));
+            field.setTooltip(tip(axis == Direction.Axis.Y ? "Height from the base in blocks" : "Distance from the center in blocks"));
+            if (!StationLootPiles.validOffset(value)) field.setTextColor(0xFFC49C);
+            field.setResponder(text -> {
+                double offset = parsePileOffset(text);
+                boolean valid = StationLootPiles.validOffset(offset);
+                field.setTextColor(valid ? 0xE0E0E0 : 0xFFC49C);
+                if (!valid) return;
+                var current = pileItems.get(itemIndex);
+                pileItems.set(itemIndex, switch (axis) {
+                    case X -> new LootItem(current.stack(), offset, current.y(), current.z());
+                    case Y -> new LootItem(current.stack(), current.x(), offset, current.z());
+                    case Z -> new LootItem(current.stack(), current.x(), current.y(), offset);
+                });
+            });
+            pileOffsetInputs.add(field);
+        }
+    }
+
+    private static double parsePileOffset(String value) {
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException ignored) {
+            return Double.NaN;
+        }
+    }
+
     private void finishButtons() {
-        button("Save", left + panelWidth - 152, footer, 66, this::save);
+        button("Save", left + panelWidth - 152, footer, 66, this::save).active = !nativePile || !pileItems.isEmpty();
         button("Cancel", left + panelWidth - 82, footer, 70, this::onClose);
     }
 
@@ -523,14 +693,22 @@ final class StationBuilderScreen extends Screen {
         }
         if (packet.editor() == StationBuilder.Open.SALVAGE && minecraft.level != null) {
             var registries = minecraft.level.registryAccess();
-            var table = data.getString("Loot").strip();
-            var loot = table.isEmpty() ? null : ResourceLocation.tryParse(table);
-            if (!table.isEmpty() && (loot == null || loot.getPath().isEmpty())) {
-                notice("Enter a valid loot table ID.");
-                return;
+            if (nativePile) {
+                if (pileOffsetInputs.stream().anyMatch(field -> !StationLootPiles.validOffset(parsePileOffset(field.getValue())))) {
+                    notice("Enter a valid number for each position offset.");
+                    return;
+                }
+                StationLootPiles.writeItems(data, pileItems, registries);
+            } else {
+                var table = data.getString("Loot").strip();
+                var loot = table.isEmpty() ? null : ResourceLocation.tryParse(table);
+                if (!table.isEmpty() && (loot == null || loot.getPath().isEmpty())) {
+                    notice("Enter a valid loot table ID.");
+                    return;
+                }
+                StationBuilder.saveReward(data, new StationSalvage.Reward(reward, loot), registries);
+                if (!display.isEmpty()) data.put("Display", display.save(registries));
             }
-            StationBuilder.saveReward(data, new StationSalvage.Reward(reward, loot), registries);
-            if (!display.isEmpty()) data.put("Display", display.save(registries));
         }
         var settings = data.copy();
         settings.remove("AvailableLoot");
@@ -553,12 +731,12 @@ final class StationBuilderScreen extends Screen {
         return addRenderableWidget(Button.builder(Component.literal(value), ignored -> onPress.run()).bounds(x, y, width, 20).build());
     }
 
-    private void input(String value, int x, int y, int width, int length, Consumer<String> onEdit) {
+    private EditBox input(String value, int x, int y, int width, int length, Consumer<String> onEdit) {
         var box = new EditBox(font, x, y, width, 20, Component.empty());
         box.setMaxLength(length);
         box.setValue(value);
         box.setResponder(onEdit);
-        addRenderableWidget(box);
+        return addRenderableWidget(box);
     }
 
     private static void number(String value, java.util.function.IntConsumer onEdit) {
@@ -574,15 +752,59 @@ final class StationBuilderScreen extends Screen {
 
     @Override public boolean isPauseScreen() { return false; }
 
+    @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (packet.editor() == StationBuilder.Open.WORKSHOP && panelHeight + 8 > height && vertical != 0
+                && x >= left && x < left + panelWidth) {
+            workshopScroll -= (int)Math.round(vertical * 24);
+            init();
+            return true;
+        }
+        if (vertical == 0 || actionButtons.isEmpty()) return super.mouseScrolled(x, y, horizontal, vertical);
+        var actions = radii.get(radiusIndex).actions();
+        var firstRow = actionButtons.getFirst();
+        var lastRow = actionButtons.getLast();
+        int maxScroll = actions.size() - actionRows;
+        if (maxScroll <= 0 || x < firstRow.getX() || x >= firstRow.getX() + firstRow.getWidth() + ACTION_SCROLL_GUTTER
+                || y < firstRow.getY() || y >= lastRow.getY() + lastRow.getHeight()) {
+            return super.mouseScrolled(x, y, horizontal, vertical);
+        }
+        int rows = (int)Math.max(1, Math.abs(vertical));
+        int scroll = Math.clamp(firstAction + (vertical > 0 ? -rows : rows), 0, maxScroll);
+        if (scroll != firstAction) {
+            firstAction = scroll;
+            refreshActionLabels(actions);
+        }
+        return true;
+    }
+
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {}
 
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(0, 0, width, height, 0xB0000000);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xF022303D);
-        graphics.renderOutline(left, top, panelWidth, panelHeight, 0xFF5B7891);
+        boolean workshop = packet.editor() == StationBuilder.Open.WORKSHOP;
+        graphics.fill(left, top, left + panelWidth, top + panelHeight, workshop ? 0xF01A2B33 : 0xF022303D);
+        graphics.renderOutline(left, top, panelWidth, panelHeight, workshop ? 0xFF4B6872 : 0xFF5B7891);
         graphics.drawString(font, title, left + 12, top + 8, 0xFFFFFFFF);
+        if (workshop && noticeHeight != 0) {
+            graphics.drawWordWrap(font, Component.literal(data.getString("Notice")), left + 12, top + 30, panelWidth - 24, 0xFFFFC49C);
+        }
         for (var label : labels) graphics.drawString(font, label.text(), label.x(), label.y(), label.color());
+        if (!actionButtons.isEmpty()) renderActionScrollBar(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
+    }
+
+    private void renderActionScrollBar(GuiGraphics graphics) {
+        int actionCount = radii.get(radiusIndex).actions().size();
+        if (actionCount <= actionRows) return;
+        var firstRow = actionButtons.getFirst();
+        var lastRow = actionButtons.getLast();
+        int barX = firstRow.getX() + firstRow.getWidth() + 3;
+        int barY = firstRow.getY();
+        int barHeight = lastRow.getY() + lastRow.getHeight() - barY;
+        int thumbHeight = Math.max(8, barHeight * actionRows / actionCount);
+        int thumbY = barY + (barHeight - thumbHeight) * firstAction / (actionCount - actionRows);
+        graphics.fill(barX, barY, barX + 4, barY + barHeight, 0xFF18232D);
+        graphics.fill(barX, thumbY, barX + 4, thumbY + thumbHeight, 0xFF7895AC);
     }
 
     static final class Picker extends Screen {

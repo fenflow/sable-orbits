@@ -1,51 +1,69 @@
 ---
 navigation:
-  title: "Arc Welder and stronger metals"
+  title: "Arc Welder"
   parent: sableorbits:hbm/index.md
   position: 370
 item_ids:
   - hbm:machine_arc_welder
-  - hbm:furnace_steel
-  - hbm:ingot_tungsten
-  - hbm:ingot_titanium
-  - hbm:ingot_lead
-  - hbm:ingot_graphite
-  - hbm:ingot_desh
-  - hbm:powder_desh_mix
-  - hbm:ingot_tantalium
-  - hbm:ingot_osmiridium
-  - hbm:ingot_schrabidium
-  - hbm:ingot_dura_steel
 ---
 
-# Arc Welder and stronger metals
+# Arc Welder
 
-The Arc Welder joins cast metal parts into components that advanced machines require. Unlike a heat furnace, it runs on HE and its demand varies substantially with the job.
+| Arc Welder |  |
+| --- | --- |
+| <WikiCellImage file="TWFjaGluZV9BcmNfV2VsZGVyLnBuZw" width="96" height="96" /> |  |
+| Information |  |
+| Category | [Fundamental](https://nucleartech.wiki/wiki/Category:Fundamental_machines) |
+| Dimensions | 3x2x2 |
+| Consumption | Depends on recipe |
+| Progression Tier | [Earlygame](https://nucleartech.wiki/wiki/Earlygame) |
+| Relative Effort | Low |
 
-![Arc Welder GUI](../figures/arc_welder_gui.png)
+The **Arc Welder** is an [important](https://nucleartech.wiki/wiki/Category:Fundamental_machines) machine in the mod, being needed for building key machines in the progression of the mod.
 
 ## Crafting
 
-Build the welder at a tier-2 [anvil](anvils.md).
+It is made in the anvil with:
+
+[Anvil](anvils.md) ([Steel](steel.md) or above)
 
 <MachineRecipe id="hbm:anvil_construction/machine_arc_welder" />
 
 ## Usage and I/O
 
-The interface has three item positions and a fluid input. Follow the selected recipe's layout. The item positions are red, yellow and green, matching four red ports, two yellow ports, and four green ports on the machine. Supply a required fluid through any port.
+<WikiImage file="QXJjX1dlbGRlcl9HVUkucG5n" />
 
-The recipe shows HE per tick and how long the operation takes. Size the [electricity supply](power.md) for the rate while the welder is active. A [capacitor bank](batteries.md) can handle a higher draw for a short operation and recover its charge afterward.
+Example GUI of the arc welder.
+
+The arc welder has three item slots and one fluid slot. Some recipes take in a fluid, others don't and only have input items. Each recipe has a specific power consumption, measured in HE/t and amount of time required, measured in ticks.
+
+For I/O, the arc welder is more special. Each of the three item slots are color-coded (red, yellow and green respectively), which correspond to those of the welder's ports(4 red, 4 green and 2 yellow). The fluid input can be done on any of the welder's ports.
 
 ## Uses
 
-A welded plate combines a pair of cast plates. Each cast plate accounts for three ingots of the metal, so a welded plate takes six ingots' worth of cast stock. Oil refining and later reactor machinery use these parts. The welder also offers some recipes for commonly made circuits and motors. If an operation needs an advanced metal, use the listed material and form instead of feeding a pressed plate where it calls for a casting.
+One core feature of the arc welder is welded plates. They are made out of two cast plates which are three ingots each, thus 6 ingots for each welded plate. Welded plates are used in machines that are important to the progression of the mod, such as the [oil refinery](oil-refinery.md), the [Watz power plant](watz.md) and the [fusion reactor](fusion.md).
 
-<MachineRecipe id="hbm:arc_welder/plate_welded_steel" />
+Besides its use for welded plates, it also has simplified recipes for frequently used components, such as [circuits](electronics.md) and [motors](motors.md).
 
-## Related metal progression
+It is also the main machine used in the assembly of [generic missiles](https://nucleartech.wiki/wiki/Missiles).
 
-The Steel Furnace runs on external heat and can improve yields on supported ores. To make Desh, prepare the blend from rare-earth products and feed it through the [Ore Acidizer](ore-processing.md). Check the manufacturing step that will consume a metal before choosing whether to press, cast, or weld it. The upstream history lists Overdrive support as a later addition to the welder.
+## History
 
-[HBM's Nuclear Tech Wiki · Arc Welder](https://nucleartech.wiki/wiki/Arc_Welder) · [Furnaces](https://nucleartech.wiki/wiki/Furnaces) · [Desh](https://nucleartech.wiki/wiki/Desh)
+- [1.0.27\_X5180](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27_X5180)
 
-Wiki image credits · [Arc Welder GUI, uploaded by Systemcombine](https://nucleartech.wiki/wiki/File:Arc_Welder_GUI.png)
+  - Now can use [overdrive upgrades](upgrades.md).
+
+- [1.0.27X4746](https://github.com/HbmMods/Hbm-s-Nuclear-Tech-GIT/releases/tag/1.0.27X4746)
+
+  - Introduced.
+
+## Wiki attribution
+
+[Arc Welder](https://nucleartech.wiki/wiki/Arc_Welder) · [Revision 24894](https://nucleartech.wiki/w/index.php?oldid=24894) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Arc_Welder&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Machine Arc Welder.png](https://nucleartech.wiki/wiki/File:Machine_Arc_Welder.png) · Mellow · CC BY-SA 4.0
+- [Arc Welder GUI.png](https://nucleartech.wiki/wiki/File:Arc_Welder_GUI.png) · Systemcombine · CC BY-SA 4.0

@@ -1,73 +1,92 @@
 ---
 navigation:
-  title: "Ore processing"
+  title: "Shredder"
   parent: sableorbits:hbm/index.md
   position: 70
 item_ids:
   - hbm:machine_shredder
-  - hbm:machine_centrifuge
-  - hbm:machine_electric_furnace_off
-  - hbm:machine_crystallizer
-  - hbm:ore_rare
-  - hbm:ore_rare_deepslate
   - hbm:ore_aluminium
   - hbm:ore_aluminium_deepslate
-  - hbm:ore_tungsten
-  - hbm:ore_tungsten_deepslate
-  - hbm:ore_titanium
-  - hbm:ore_titanium_deepslate
-  - hbm:ore_lead
-  - hbm:ore_lead_deepslate
 ---
 
-# Ore processing
+# Shredder
 
-Ore can move through several different production routes. Compare the final yield and required machines before smelting all of a new ore.
+<WikiImage file="U2hyZWRkZXJfbmV3LnBuZw" />
 
-![Shredder new](../figures/shredder_new.png)
+A shredder
 
-## Shredder
+The **Shredder** is a [essential](https://nucleartech.wiki/wiki/Category:Fundamental_machines) machine used to shred (or pulverize) materials. It can shred 9 items simultaneously.
 
-### Crafting
+It requires 2 shredder blades and power in order to operate. It consumes 5 HE/t and one blade durability per cycle.
 
-Manufacture a separate pair of blades before powering the machine.
+## Crafting
+
+It can be assembled with the following recipe:
+
+[Assembly Machine](assembly.md)
 
 <MachineRecipe id="hbm:assembly_machine/shredder" />
 
-### Usage
+The shredder blades required for operation are crafted like so:
 
-Spread stock among the nine input positions to make use of parallel processing. A cycle can process one item from each occupied compatible input and use one durability from each blade, so loading nine slots costs fewer cycles than loading one slot per item. Many early ores give two piles of powder, which can be smelted into two ingots.
+ Crafting Table
 
-Put random items in only if you want the generic scrap output. Scrap can be burned or compressed. Shredding diamonds, quartz or emeralds into powder calls for a flat [press stamp](presses.md) to compact them again. Furnace smelting cannot restore these gemstones.
+Blade
 
-<MachineRecipe id="hbm:shredder/crystal_iron" />
+Durability
 
-## Centrifuge
+Recipe
 
-Give the Centrifuge supported ores or powders and enough space for every output. It can separate materials that the Shredder only renders into dust. Keep secondary outputs clear. A full coproduct slot can stop a line even when the main output has room.
+**[Steel Shredder Blades](steel.md)**
 
-<MachineRecipe id="hbm:assembly_machine/centrifuge" />
+400
 
-<MachineRecipe id="hbm:centrifuge/tag_ores_iron" />
+<Recipe id="hbm:blades_steel" />
 
-## Ore Acidizer
+**[Titanium Shredder Blades](titanium.md)**
 
-### Crafting
+500
 
-<MachineRecipe id="hbm:assembly_machine/acidizer" />
+<Recipe id="hbm:blades_titanium" />
 
-### Operation
+**[Desh Shredder Blades](desh.md)**
 
-Select an applicable recipe and connect HE and the fluid that recipe requires. The wiki lists an 8,000 mB input tank and a 1 MHE power buffer. Time and fluid requirements depend on the recipe. Overdrive shortens the interaction and raises instantaneous power draw, while effectiveness can preserve the item input on some cycles. Check supported [upgrades](upgrades.md) before upgrading an automated line.
+**Unbreakable**
 
-### Recipes
+<Recipe id="hbm:blades_desh" />
 
-Grinding and smelting are straightforward ways to get useful ingots, but the Acidizer can crystallize many ores. Send the crystals to the [Electrolysis Machine](chemistry.md) for higher recovery. Acidizer uses also include converting a prepared Desh blend, recovering mercury from cinnabar or redstone, and processing borax into boron. Multiple acid and solvent paths are available for [bedrock ores](bedrock-ore.md).
+## Usage
 
-## Next processing stage
+<WikiImage file="U2hyZWRkZXJfR1VJX05ld19OZXcucG5n" />
 
-Smelt compatible powders in an Electric Furnace, or send them to an [Electric Arc Furnace](arc-furnace.md) and cast the result in a foundry. A [Rock Mill](rock-mill.md) is useful for stone, gravel, and normal aggregate recipes that need no specialized ore machine.
+The GUI of the shredder, being used here to process nether quartz
 
-[HBM's Nuclear Tech Wiki · Shredder](https://nucleartech.wiki/wiki/Shredder) · [Ore Acidizer](https://nucleartech.wiki/wiki/Ore_Acidizer) · [Pre-Nuclear Guide](https://nucleartech.wiki/wiki/Guide%3A_Pre-Nuclear)
+Once 2 blades and items to shred are inserted, the shredder will begin operation.
 
-Wiki image credits · [Shredder new, uploaded by IdkAName](https://nucleartech.wiki/wiki/File:Shredder_new.png)
+It will shred one item from each of the slots if possible. It is recommended to spread input items across all input slots as it decreases blade and power consumption per item shredded.
+
+Shredding ores yields 2 powder, which can be smelted into 2 ingots. Though overall inferior to the [centrifuge](centrifuge.md) and [crucible](foundry.md) because it consumes blades and doesn't produce a byproduct, it is good for early-game for more efficient ore processing using a furnace.
+
+## Trivia
+
+- If a non-metal is shredded (e.g. diamond, emerald), it cannot be smelted back into normal form. Instead one should use a [press](presses.md), an [ore acidizer](ore-acidizer.md) or a tier 3+ [anvil](anvils.md) to do that.
+- If an item without a powder form or otherwise designated output, it will turn into scrap. So use NEI to check the recipes before sticking random items inside.
+
+  - Scrap can be used as furnace fuel for 4 operations or turned into blocks (4) for 20 operations. Useful for ridding yourself of useless or dangerous items.
+
+    - If scrap is re-shredded, it will turn to dust, which can also be used as furnace fuel (2) or turned into scrap blocks (9 instead of 4). Doing this is pointless as dust is inferior to normal scrap and just wastes blade durability and power.
+    - Dust can also be made by shredding a powder that does not have a designated output.
+- There used to be a curious yet exploitable bug/error where if one shredded a *fluxed electrum ingot* from the *Thermal Expansion: Redstone Arsenal* mod, it would've yielded ***2*** dust instead of 1. These 2 dust could've been put back into an *induction smelter* (also from TE) and made into 2 ingots, allowing for the process to be repeated.
+
+  - This has since been fixed.
+
+## Wiki attribution
+
+[Shredder](https://nucleartech.wiki/wiki/Shredder) · [Revision 23704](https://nucleartech.wiki/w/index.php?oldid=23704) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Shredder&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Shredder new.png](https://nucleartech.wiki/wiki/File:Shredder_new.png) · IdkAName · CC BY-SA 4.0
+- [Shredder GUI New New.png](https://nucleartech.wiki/wiki/File:Shredder_GUI_New_New.png) · IdkAName · CC BY-SA 4.0

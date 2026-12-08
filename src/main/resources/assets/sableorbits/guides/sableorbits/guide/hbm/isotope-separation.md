@@ -1,45 +1,66 @@
 ---
 navigation:
-  title: "Gas Centrifuge and SILEX"
+  title: "Gas Centrifuge"
   parent: sableorbits:hbm/index.md
   position: 350
 item_ids:
   - hbm:machine_gascent
-  - hbm:machine_silex
-  - hbm:machine_uf6_tank
   - hbm:machine_puf6_tank
+  - hbm:machine_uf6_tank
 ---
 
-# Gas Centrifuge and SILEX
+# Gas Centrifuge
 
-Gas Centrifuges and the Laser Isotope Separation Chamber separate useful ingredients from nuclear and mineral feedstocks. Their recipes take different inputs and need different supporting equipment.
+<WikiImage file="TWFjaGluZV9HYXNfQ2VudHJpZnVnZS5wbmc" />
 
-![Gas Centrifuge](../figures/machine_gas_centrifuge.png)
+The gas centrifuge.
 
-## Gas Centrifuge
+The **Gas Centrifuge** is a machine that is able to centrifuge certain gases and fluids, such as  [uranium](../fluids/uranium-hexafluoride.md) and  [plutonium hexafluoride](../fluids/plutonium-hexafluoride.md), or  [poisonous mud](../fluids/poisonous-mud.md). It is used for obtaining radioactive isotopes such as  [uranium-235](uranium-235.md) or  [plutonium-238](plutonium-238.md).
 
-### Crafting
+## Crafting
 
-Build the centrifuge through the [Assembly Machine](assembly.md). It is a fluid-processing machine despite the name. Plan feed and product pipes rather than an item-only production line.
+Gas centrifuges can be crafted in an [assembly machine](assembly.md) with the following recipe:
 
-### Usage
+[Assembly Machine](assembly.md)
 
-Route the indicated gas or fluid into the centrifuge. Some recipes involve more than one centrifuge and require direct connections between neighboring machines to pass intermediate products. Do not assume that every intermediate can travel through a generic duct. Leave space for separate final outputs.
+<MachineRecipe id="hbm:assembly_machine/gascent" />
 
-The uranium and plutonium hexafluoride chains are typical uses. The same machine family can also handle some non-gas recipes, such as the poisonous mud loop. Check the recipe viewer for the exact number of centrifuges and any upgrade required for the final separation stage.
+## Usage
 
-## Laser Isotope Separation Chamber
+<WikiImage file="R3VpX2NlbnRyaWZ1Z2VfZ2FzLnBuZw" />
 
-### Crafting
+The gas centrifuge's GUI.
 
-The standard Continuum recipe, `hbm:assembly_machine/silex`, takes 20 seconds at 100 HE/t. Provide 16 Quartz Glass, 8 Cast Steel Plates, 4 Desh Ingots, 8 Rubber Bars, and 8 Steel Pipes.
+Unlike the  [centrifuge](centrifuge.md), fluids must be piped into the gas centrifuge, but also, most recipes require multiple gas centrifuges next to each other in order to work, due to intermediate products being unable to be transported with pipes.
 
-### Usage
+<WikiImage file="NGNlbnRzZ2lmLmdpZg" />
 
-The SILEX uses laser excitation. Connect the laser supply specified by the machine, then select the compatible laser setting and input type. Some recipes take a prepared fluid. Others take a solid feed plus a liquid processing agent such as hydrogen peroxide. Provide collection space for all the products.
+How gas centrifuges are placed next to each other. Notice the "connector" port in front of each centrifuge.
 
-Its recipes include isotope recovery and some mineral-powder processes. It also recovers material from certain spent [RBMK fuels](rbmk-fuel.md). Check [spent fuel handling](spent-fuel.md) before connecting this output to general storage.
+**
 
-[HBM's Nuclear Tech Wiki — Gas Centrifuge](https://nucleartech.wiki/wiki/Gas_Centrifuge) · [Laser Isotope Separation Chamber](https://nucleartech.wiki/wiki/Laser_Isotope_Separation_Chamber)
+<WikiImage file="TWFjaGluZV9HYXNfQ2VudHJpZnVnZS5wbmc" />
 
-Wiki image credits · [Gas Centrifuge, uploaded by IdkAName](https://nucleartech.wiki/wiki/File:Machine_Gas_Centrifuge.png)
+ Gas Centrifuge Recipes**
+
+Requires 1 Gas Centrifuge
+
+Requires 2 Gas Centrifuges
+
+Requires 2 Gas Centrifuges
+
+Requires 4 Gas Centrifuges & Overclocking Upgrade
+
+As seen above, a gas centrifuge **overclocking [upgrade](upgrades.md)** needs to be placed on the fourth centrifuge to allow for total isotopic separation of uranium hexafluoride. The overclocking upgrade also can be placed in the other gas centrifuges as it also speeds up the process.
+
+## Wiki attribution
+
+[Gas Centrifuge](https://nucleartech.wiki/wiki/Gas_Centrifuge) · [Revision 23694](https://nucleartech.wiki/w/index.php?oldid=23694) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Gas_Centrifuge&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Machine Gas Centrifuge.png](https://nucleartech.wiki/wiki/File:Machine_Gas_Centrifuge.png) · IdkAName · CC BY-SA 4.0
+- [Gui centrifuge gas.png](https://nucleartech.wiki/wiki/File:Gui_centrifuge_gas.png) · Fragens · CC BY-SA 4.0
+- [4centsgif.gif](https://nucleartech.wiki/wiki/File:4centsgif.gif) · Fragens · CC BY-SA 4.0

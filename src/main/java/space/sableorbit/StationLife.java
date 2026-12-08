@@ -14,7 +14,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 public final class StationLife {
-    private static final List<String> ROOT_STATE = List.of("owner", StationAccess.KEY, "decay", "guests", "host",
+    private static final List<String> ROOT_STATE = List.of("owner", StationAccess.KEY, "decay", EmergencyLandingQueue.KEY, "guests", "host",
         "publicVisit", "guestLeave", "hostLeave", LooseStations.EXPIRES, DockedTravel.KEY, "cruiseTicks");
 
     public static final class AddressSpaceFull extends IllegalStateException {
@@ -88,6 +88,8 @@ public final class StationLife {
         var dimension=root.getLevel().dimension().location().getPath();
         if (old.getBoolean("landed") && old.hasUUID("id") && !old.getUUID("id").equals(root.getUniqueId())) return;
         var previous = old.getCompound("rootState");
+        if (old.hasUUID("id") && old.getUUID("id").equals(root.getUniqueId()) && previous.getBoolean(EmergencyLandingQueue.KEY))
+            tag.putBoolean(EmergencyLandingQueue.KEY, true);
         if(old.hasUUID("id") && old.getUUID("id").equals(root.getUniqueId()) && dimension.equals(old.getString("dimension"))
                 && old.contains("rootState") && ROOT_STATE.stream().allMatch(field -> Objects.equals(tag.get(field), previous.get(field)))) return;
         var value=new CompoundTag();value.putUUID("id",root.getUniqueId());value.putString("dimension",dimension);
@@ -133,7 +135,8 @@ public final class StationLife {
             var checks = new Rendezvous.DistanceChecks(level);
             var intactPlots = new IdentityHashMap<ServerSubLevel, Boolean>();
             for(var part:all) {
-                if(part.isRemoved() || WorkshopOrbit.isPlatform(part) || !intactPlots.computeIfAbsent(part, StationLife::intact)) continue;
+                if (part.isRemoved() || WorkshopOrbit.isPlatform(part) || BlackHoleFractures.freshFragment(part)
+                        || !intactPlots.computeIfAbsent(part, StationLife::intact)) continue;
                 var t=Stations.info(part);
                 if(!t.hasUUID("root")) {
                     var parent=part.getSplitFromSubLevel();
@@ -163,7 +166,7 @@ public final class StationLife {
                 var declaredRoot=root;
                 if(declaredRoot==null) {
                     var id=t.getUUID("root");
-                    declaredRoot=Rendezvous.stations(server).stream().filter(s -> s.getUniqueId().equals(id)).findFirst().orElse(null);
+                    declaredRoot=Rendezvous.trackedStations(server).stream().filter(s -> s.getUniqueId().equals(id)).findFirst().orElse(null);
                 }
                 if(declaredRoot!=null && (Stations.info(declaredRoot).getInt("x")!=t.getInt("x") || Stations.info(declaredRoot).getInt("z")!=t.getInt("z"))) {
                     var oldRoot=t.getUUID("root"); var ax=t.getInt("x");var az=t.getInt("z");
@@ -174,13 +177,14 @@ public final class StationLife {
                     }
                     root=part;
                     for(var key:List.of("guests","requests","host","publicVisit","guestLeave","hostLeave","decay",DockedTravel.KEY)) t.remove(key);
+                    EmergencyLandingQueue.clearLandingTag(t);
                     t.remove(StationAccess.KEY);
                     checks.invalidateGroups();
                     if(!computer(checks.parts(part), checks.topology())) t.putLong("expires",server.overworld().getGameTime()+6000);
                     t.putBoolean("needsHome",true);
                 }
                 if ((root==null || root==part) && record.hasUUID("id") && !record.getUUID("id").equals(part.getUniqueId())) {
-                    var other=Rendezvous.stations(server).stream().filter(s->s.getUniqueId().equals(record.getUUID("id"))).findFirst();
+                    var other=Rendezvous.trackedStations(server).stream().filter(s->s.getUniqueId().equals(record.getUUID("id"))).findFirst();
                     if (other.isPresent()) {
                         if (split(part, other.get(), checks)) checks.invalidateTopology();
                         continue;
@@ -250,7 +254,7 @@ public final class StationLife {
         }
         // Apply these only after all replacements have recovered their saved state. Both
         // ends of a visit can lose a root together.
-        if (!promoted.isEmpty()) for (var peer : Rendezvous.stations(server)) {
+        if (!promoted.isEmpty()) for (var peer : Rendezvous.trackedStations(server)) {
             var tag = Stations.info(peer);
             DockedTravel.promoteLeader(peer, promoted);
             if (tag.hasUUID("host") && promoted.containsKey(tag.getUUID("host")))
@@ -270,7 +274,8 @@ public final class StationLife {
         for(var st:candidates) {
             var k=key(st.dX,st.dZ);
             var known=store.addresses.getCompound(k);
-            if(!st.hasStation || present.contains(k) || known.getBoolean("landed") || Docking.addressed(server,st.dX*1024,st.dZ*1024)!=null) continue;
+            if ((!st.hasStation && !EmergencyLandingQueue.recorded(known)) || present.contains(k)
+                    || known.getBoolean("landed") || Docking.addressed(server,st.dX*1024,st.dZ*1024)!=null) continue;
             // Older releases assigned this exact default name to flying hulls.
             boolean legacy=("Station "+st.dX+", "+st.dZ).equals(st.name) && st.getPort()==null;
             if(legacy && !known.hasUUID("id")) {
@@ -284,7 +289,10 @@ public final class StationLife {
             if(known.contains("dimension")) {
                 var dim=server.forgeGetWorldMap().get(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
                     net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("sableorbits",known.getString("dimension"))));
-                if(dim!=null && Stations.loaded(dim).stream().noneMatch(part -> !WorkshopOrbit.isPlatform(part) && intact(part))) {
+                var remaining = dim == null ? List.<ServerSubLevel>of() : Stations.loaded(dim);
+                // Let the active black hole finish consuming these hulls before the orbit loses its return address.
+                if (remaining.stream().anyMatch(part -> !part.isRemoved() && BlackHoleFractures.freshFragment(part))) continue;
+                if(dim!=null && remaining.stream().noneMatch(part -> !WorkshopOrbit.isPlatform(part) && intact(part))) {
                     for(var player:List.copyOf(dim.players())) if(Orbit.isLandable(st.orbiting))
                         SpaceTeleporter.teleport(player,Orbit.levelOf(st.orbiting),player.getX(),800,player.getZ(),false);
                     if (StationWorkshop.isPreviewOrbit(dim)) WorkshopOrbit.removePlatforms(dim);
@@ -372,6 +380,7 @@ public final class StationLife {
         station.name=(equipped?"Station ":"Space debris ")+addr[0]+", "+addr[1];station.hasStation=true;
         var t=original.copy();
         for(var k:List.of("guests","requests","host","publicVisit","guestLeave","hostLeave","decay","expires","detachedBody","needsHome",DockedTravel.KEY)) t.remove(k);
+        EmergencyLandingQueue.clearLandingTag(t);
         t.putUUID("root",part.getUniqueId());t.putInt("x",addr[0]);t.putInt("z",addr[1]);t.remove(StationAccess.KEY);
         if(!equipped)t.putLong("expires",server.overworld().getGameTime()+6000);
         for(var s:moved)Stations.set(s,t.copy());
@@ -380,9 +389,18 @@ public final class StationLife {
     }
     static void repairVisits(ServerLevel level) {
         var roots=new HashMap<UUID,ServerSubLevel>();
-        for(var s:Stations.loaded(level)) if(Stations.root(s)==s && Stations.nativeStation(s)!=null) roots.put(s.getUniqueId(),s);
         var orphanGroups=new HashMap<UUID,List<ServerSubLevel>>();
         var changed = new HashSet<ServerSubLevel>();
+        for (var s : Stations.loaded(level)) {
+            if (s.isRemoved() || Stations.root(s) != s || Stations.nativeStation(s) == null) continue;
+            if (EmergencyLandingQueue.pending(s)) {
+                var tag = Stations.info(s);
+                if (Rendezvous.linked(tag)) {
+                    Rendezvous.clearVisit(tag);
+                    changed.add(s);
+                }
+            } else roots.put(s.getUniqueId(), s);
+        }
         for(var s:roots.values()) {
             var t=Stations.info(s);
             var guests=t.getCompound("guests");

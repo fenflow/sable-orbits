@@ -1,5 +1,7 @@
 package space.sableorbit;
 
+import com.hbm.blocks.multiblock.BlockMultiblockCore;
+import com.hbm.blocks.multiblock.MultiblockSurface;
 import com.hbm.entity.projectile.EntityMeteor;
 import dev.golem.core.data.DataIn;
 import dev.golem.core.data.DataOut;
@@ -21,6 +23,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.neoforged.neoforge.entity.IEntityWithComplexSpawn;
 import space.sableorbit.mixin.TemplatePaletteAccess;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 public final class FallingStation extends EntityMeteor implements IEntityWithComplexSpawn {
@@ -110,13 +113,25 @@ public final class FallingStation extends EntityMeteor implements IEntityWithCom
         if (world.isOutsideBuildHeight(origin.above(size.getY() - 1))) return false;
         var palettes = ((TemplatePaletteAccess)template).sableorbits$palettes();
         if (palettes.isEmpty()) return false;
-        for (var cell : settings(seed).getRandomPalette(palettes, origin).blocks()) {
+        var blocks = settings(seed).getRandomPalette(palettes, origin).blocks();
+        var foldedCells = new HashSet<BlockPos>();
+        var corePositions = new ArrayList<BlockPos>();
+        for (var cell : blocks) {
             if (SKIP.contains(cell.state().getBlock())) continue;
             var pos = origin.offset(cell.pos());
             if (!Protection.mayAlter(world, pos, Protection.Source.NONE, Protection.Cause.EXPLOSION)
                 || (safe && !world.isEmptyBlock(pos)) || world.getBlockState(pos).getDestroySpeed(world, pos) < 0) return false;
+            if (MultiblockSurface.isFoldedCell(cell.state())) foldedCells.add(pos);
+            else if (MultiblockSurface.foldedCore(cell.state()) != null) corePositions.add(pos);
         }
-        return template.placeInWorld(world, origin, origin, settings(seed), random, Block.UPDATE_ALL);
+        if (!template.placeInWorld(world, origin, origin, settings(seed), random, Block.UPDATE_ALL)) return false;
+        for (var pos : corePositions) {
+            var state = world.getBlockState(pos);
+            var core = MultiblockSurface.foldedCore(state);
+            if (core != null) StationMachines.updateMultiblock(world, pos, core, state.getValue(BlockMultiblockCore.FACING),
+                foldedCells::contains, true);
+        }
+        return true;
     }
 
     @Override public void writeSpawnData(RegistryFriendlyByteBuf buffer) {

@@ -34,7 +34,7 @@ public final class RendezvousSky {
         for (var station : StationData.get(server).getStations()) {
             if (!station.hasStation) continue;
             var entry = saved.getCompound(station.dX + "," + station.dZ);
-            if (!entry.hasUUID("id") || entry.getBoolean("landed")) continue;
+            if (!entry.hasUUID("id") || entry.getBoolean("landed") || EmergencyLandingQueue.recorded(entry)) continue;
             addresses.put(entry.getUUID("id"),
                 new Address(station, entry.getString("dimension"), entry.getCompound("rootState")));
         }

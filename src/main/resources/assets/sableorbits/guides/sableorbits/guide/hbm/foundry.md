@@ -1,16 +1,17 @@
 ---
 navigation:
-  title: "Foundry and casting"
+  title: "Crucible"
   parent: sableorbits:hbm/index.md
   position: 60
 item_ids:
-  - hbm:machine_crucible
+  - hbm:crucible
   - hbm:foundry_basin
   - hbm:foundry_channel
   - hbm:foundry_mold
   - hbm:foundry_outlet
   - hbm:foundry_slagtap
   - hbm:foundry_tank
+  - hbm:machine_crucible
   - hbm:mold_base
   - hbm:mold_billet
   - hbm:mold_blade
@@ -31,71 +32,160 @@ item_ids:
   - hbm:mold_wires_dense
 ---
 
-# Foundry and casting
+# Crucible
 
-The Crucible supplies molten metal for ore processing, alloying, and casting. Set it directly on a [heat source](steam.md) such as a Firebox or Heating Oven. The wiki lists a 50,000 TU working threshold. The Crucible produces soot while operating.
+*For the sword, see: [Crucible (Weapon)](https://nucleartech.wiki/wiki/Crucible_%28Weapon%29).*
+ *For a tutorial on how to use the crucible, see: [Tutorial: Crucible Smelting](crucible-smelting-tutorial.md).*
 
-![Crucible render](../figures/crucible_render.png)
+<WikiImage file="Q3J1Y2libGVfcmVuZGVyLnBuZw" />
 
-The green product outlet receives ingredients used by the selected alloy recipe. The red outlet handles other material and byproducts. With no recipe selected, material takes the green path. Keep each route accessible for clearing a mismatch.
+The crucible, red outlet visible
 
-## Crucible crafting
+The **Crucible** is an [important](https://nucleartech.wiki/wiki/Category:Fundamental_machines) machine as it is the central component of metallurgy in NTM. It is used as a method of ore processing, alloying (of which some are either more efficient or specific to this machine), and metal casting. It requires an external heat source to melt the inputs into liquids and when filled, it emits a consistent amount of soot that can cause a fair amount of [pollution](pollution.md) that cannot be mitigated. Some alloys, as mentioned before, can be made alternatively using a [blast furnace](blast-furnace.md), however this is generally slower.
 
-<MachineRecipe id="hbm:anvil_construction/machine_crucible" />
+The machine requires heat to operate, which can be provided by placing it on top of any [heat generating machine](https://nucleartech.wiki/wiki/Category:Heat_generating_machines). It will operate as long as it has at least 50,000TU provided to it.
+
+The crucible has two outlets, a green **recipe** side, where metals that are valid for the recipe will end up and mix, and a red **waste** side, where other metals will collect. If no recipe is set, all materials will flow into the green side.
 
 ## Metallurgy
 
-| Unit | Conversion |
-| --- | --- |
-| Block | 9 ingots |
-| Ingot | 9 nuggets |
-| Nugget | 8 quanta |
-| Quantum | 1/72 of an ingot |
+The crucible utilizes a special molten fluid system that uses various item based units. These units are:
 
-Foundry metal is counted in these units. Use a shovel to recover foundry scrap where supported. Scrap can be remelted or used to specify a material filter.
+- **Block** - a unit equivalent to a block of metal, it can be divided into **9 ingots**
+- **Ingot** - a unit equivalent to an ingot or powder, it can be divided into **9 nuggets**
+- **Nugget** - a unit equivalent to a nugget or tiny pile of powder, it can be divided into **8 quanta**
+- **Quantum** - the smallest unit, it cannot be further divided
 
-## Foundry blocks
+This means that a single quantum of iron is equivalent to 1/72 of an iron ingot.
+
+Foundry scraps can be retrieved from any foundry block or the crucible itself by using a shovel on them. This scrap can be used to filter foundry outlets to only allow certain materials to flow. This scrap can also be remelted in the crucible to return it to a usable state.
+
+## Foundry Blocks
+
+In order to cast the molten material created inside the material, various blocks are used to route the molten material into molds. The molds themselves are shaped in an anvil using the two work-piece slots available in the top of the anvil GUI. These blocks are crafted using firebricks and stone; and the molds themselves also require iron. Foundry basins that create items can be emptied using hoppers and conveyor ejectors.
+
+<ItemImage id="hbm:foundry_channel" />
+
+Foundry Channel
 
 ### Foundry Channel
 
-Connect channels along the path from the Crucible to the mold. A channel runs melt at its own level, while an outlet pours to a lower layer.
+Foundry channels are used to route molten material produced in the crucible to basins that hold molds, they are crafted in a crafting table like so:
 
-<Recipe id="hbm:foundry_channel" fallbackText="" />
+<Recipe id="hbm:foundry_channel" />
+
+<ItemImage id="hbm:foundry_mold" />
+
+Shallow Foundry Basin
 
 ### Shallow Foundry Basin
 
-Fit a mold before filling. A shallow basin accepts melt from the side or from an outlet above. The mold starts to cool when enough metal has reached it. Right-click to collect the cast item, or extract it with a hopper or [conveyor ejector](automation.md). It cannot start another casting sequence while the finished item is still in place.
+Shallow foundry basins receive molten material from channels, either from above via an outlet, or directly from the sides. The foundry basin must be fitted with a mold before it can receive material. Once it has filled up with enough material to satisfy the current mold, it will begin cooling. Hoppers and conveyors can be attached to both basin types to pull the finished products from them, otherwise they must be right-clicked to extract the finished products, and won't accept any more material until they have been emptied. These basins are crafted like so:
 
-<Recipe id="hbm:foundry_mold" fallbackText="" />
+<Recipe id="hbm:foundry_mold" />
+
+<ItemImage id="hbm:foundry_basin" />
+
+Foundry Basin
 
 ### Foundry Basin
 
-The deep basin receives molten material through an outlet directly above it. Fit a bulk mold when making blocks or a set of plates, ingots, pipes, or dense wires. A Storage Basin holds melt between processing and casting.
+Foundry basins receive molten material from channels, filling up material. Once enough material has flowed into the basin, it will begin cooling the material. Foundry basins require molds to be inserted to function, otherwise they will not receive material. Unlike the shallow foundry basins, **they will not receive material from their sides**, and must be poured into from above with an outlet. These basins are crafted like so:
 
-<Recipe id="hbm:foundry_basin" fallbackText="" />
+<Recipe id="hbm:foundry_basin" />
 
-### Foundry Outlet and Spill Outlet
+<ItemImage id="hbm:foundry_outlet" />
 
-The normal outlet pours into a lower channel, mold, or tank. Apply redstone to stop the pour, or change the response by interacting with the outlet. Set a metal filter with scrap. Sneak-use a screwdriver to clear the filter or use a hand drill to change it to an exclusion filter.
+Foundry Outlet
 
-The spill outlet can pour over empty space where a normal outlet would require a receiving block. Contain the discharge because large spills can spread across the floor.
+### Foundry Outlet
 
-<Recipe id="hbm:foundry_outlet" fallbackText="" />
+Foundry outlets are used to drop material down to lower foundry channels, into foundry basins, or into storage basins. These outlets can be disabled with a redstone signal, and by right-clicking on them that behavior can be inverted (needs redstone to be enabled). They can also be filtered to only drain certain materials by using foundry scraps of the given material, and said filter can be cleared with a [screwdriver](screwdriver.md) or turned into a blacklist with a hand drill (both actions require a sneak+right-click).
 
-<Recipe id="hbm:foundry_slagtap" fallbackText="" />
+<Recipe id="hbm:foundry_outlet" />
 
-## Foundry molds
+<WikiImage file="QmxvY2tfRm91bmRyeV9TbGFnX091dGxldC5wbmc" />
 
-Use the two workpiece slots in an [anvil](anvils.md) to combine a Blank Foundry Mold with a sample of the desired shape. Place the finished mold in the corresponding basin. A screwdriver removes it. Shallow molds handle individual nuggets, billets, plates, ingots, wires, blades and other small components. Bulk molds use a sample such as nine ingots, nine plates or a metal block.
+Foundry Spill Outlet
 
-## First cast copper plate
+### Foundry Spill Outlet
 
-1. Prepare a heater, a Crucible, a Shallow Foundry Basin and a Cast Plate Mold. The mold uses a Cast Iron Plate as its shaping sample. You can make the first sample in a crafting table using three iron plates and six steel bolts.
-2. Place the heater underneath the Crucible and the shallow basin below the green outlet. Insert the mold into the basin.
-3. Give the heater fuel and put copper in the Crucible. The cast plate uses three ingots' worth of material. Once the mold fills, wait for the metal to set and remove the plate so the cycle can repeat.
+Foundry spill outlets are almost identical to foundry outlets, except that they can also be placed over empty space, allowing slag and other waste products to be spilled into the world without the need for a basin. Spilled materials are not hot and will expand if large enough, unless they are surrounded from all sides by other blocks.
 
-<Recipe id="hbm:plate_cast_iron" fallbackText="" />
+ Crafting Table
 
-[HBM's Nuclear Tech Wiki · Crucible](https://nucleartech.wiki/wiki/Crucible) · [Crucible Smelting Tutorial](https://nucleartech.wiki/wiki/Tutorial%3A_Crucible_Smelting)
+## Foundry Molds
 
-Wiki image credits · [Crucible render, uploaded by UFFR](https://nucleartech.wiki/wiki/File:Crucible_render.png)
+All basins require a foundry mold to be placed in them before they can receive material and create items. These molds can be removed from basins using a screwdriver. To begin, a blank mold is needed, which is crafted like so:
+
+<Recipe id="hbm:mold_base" />
+
+The two foundry basins accept different molds, the shallow basin can be fitted with:
+
+Shallow Basin Molds
+
+Mold
+
+Recipe
+
+Nugget
+
+Billet
+
+Ingot
+
+Plate
+
+Wires x8
+
+Cast Plate
+
+Dense Wire
+
+Blade
+
+Shredder Blades
+
+Press Stamp
+
+Shell
+
+Pipe
+
+S/L Caliber Casings
+
+Weapon Parts
+
+The full sized basin can be fitted with:
+
+Regular Basin Molds
+
+Mold
+
+Recipe
+
+Ingot x9
+
+Plate x9
+
+Dense Wire x9
+
+Block
+
+Steel Pipes
+
+
+## Wiki attribution
+
+[Crucible](https://nucleartech.wiki/wiki/Crucible) · [Revision 22902](https://nucleartech.wiki/w/index.php?oldid=22902) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Crucible&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Block Foundry Channel.png](https://nucleartech.wiki/wiki/File:Block_Foundry_Channel.png) · Mellow · CC BY-SA 4.0
+- [Block Shallow Foundry Basin.png](https://nucleartech.wiki/wiki/File:Block_Shallow_Foundry_Basin.png) · Mellow · CC BY-SA 4.0
+- [Block Foundry Basin.png](https://nucleartech.wiki/wiki/File:Block_Foundry_Basin.png) · Mellow · CC BY-SA 4.0
+- [Block Foundry Outlet.png](https://nucleartech.wiki/wiki/File:Block_Foundry_Outlet.png) · Mellow · CC BY-SA 4.0
+- [Block Foundry Slag Outlet.png](https://nucleartech.wiki/wiki/File:Block_Foundry_Slag_Outlet.png) · Mellow · CC BY-SA 4.0
+- [Crucible render.png](https://nucleartech.wiki/wiki/File:Crucible_render.png) · UFFR

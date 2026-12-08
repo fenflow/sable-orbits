@@ -24,7 +24,6 @@ final class Console extends ConsoleInventory {
     private final ServerPlayer pilot;
     private final ServerSubLevel root;
     private final TileEntityOrbitalStationComputer computer;
-    private final UUID verifiedSalt;
     private final Map<Integer,Runnable> buttons = new HashMap<>();
     private int tab, page;
     static final int FLIGHT_MESSAGE = 22;
@@ -34,22 +33,23 @@ final class Console extends ConsoleInventory {
     private SolarSystem.Body quotedOrigin, quotedTarget;
     private long nextFuelCheck;
     private TripFuel.Quote cachedQuote;
-    static void open(ServerPlayer player, ServerSubLevel root, TileEntityOrbitalStationComputer computer, UUID verifiedSalt) {
-        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new Console(id, player, root, computer, verifiedSalt),
+    static void open(ServerPlayer player, ServerSubLevel root, TileEntityOrbitalStationComputer computer) {
+        if (EmergencyLandingQueue.pending(root) || !StationAccess.member(Stations.info(root), player.getUUID())) return;
+        player.openMenu(new SimpleMenuProvider((id, inv, p) -> new Console(id, player, root, computer),
             computer.getBlockState().getBlock().getName()));
     }
 
-    private Console(int id, ServerPlayer player, ServerSubLevel root, TileEntityOrbitalStationComputer computer, UUID verifiedSalt) {
+    private Console(int id, ServerPlayer player, ServerSubLevel root, TileEntityOrbitalStationComputer computer) {
         super(id, player.getInventory(), computer);
         this.pilot = player;
         this.root = root;
         this.computer = computer;
-        this.verifiedSalt = verifiedSalt;
         refresh();
     }
     @Override public boolean stillValid(Player player) {
-        return player == pilot && !root.isRemoved() && DerelictStatus.remaining(root) < 0 && PinMenu.inRange(player, computer)
-            && StationAccess.canOperate(Stations.info(root), pilot.getUUID(), verifiedSalt) && StationAccess.locate(computer).root() == root;
+        return player == pilot && !root.isRemoved() && !EmergencyLandingQueue.pending(root)
+            && DerelictStatus.remaining(root) < 0 && PinMenu.inRange(player, computer)
+            && StationAccess.member(Stations.info(root), pilot.getUUID()) && StationAccess.locate(computer).root() == root;
     }
     private void button(int slot, Item icon, String label, Runnable action) {
         var stack = new ItemStack(icon);
@@ -171,7 +171,7 @@ final class Console extends ConsoleInventory {
         if (!action.enabled || action.leave != leave) return;
         if (leave) result(Rendezvous.leave(player, root, other));
         else if (StationAccess.admits(Stations.info(other), player.getUUID())) Rendezvous.request(player, root, other);
-        else PinMenu.visit(player, computer, root, other, verifiedSalt);
+        else PinMenu.visit(player, computer, root, other);
         if (player.containerMenu == this && stillValid(player)) refresh();
     }
     private void team() {
@@ -184,10 +184,6 @@ final class Console extends ConsoleInventory {
             rows.add(new Row(owner.map(com.mojang.authlib.GameProfile::getName).orElse("Station owner"), "Owner", () -> {}));
         }
         var invited = access.getCompound("invited");
-        if (invited.contains(pilot.getUUID().toString())) {
-            rows.add(new Row("Team invitation", "Accept", () -> result(StationAccess.answer(pilot, root, true))));
-            rows.add(new Row("Team invitation", "Decline", () -> result(StationAccess.answer(pilot, root, false))));
-        }
         for (var id : members.getAllKeys()) rows.add(new Row(members.getString(id), "Member", () -> {}));
         if (Rendezvous.owner(pilot, root)) for (var candidate : Flight.crew(Flight.group(root))) {
             if (StationAccess.member(Stations.info(root), candidate.getUUID())) continue;

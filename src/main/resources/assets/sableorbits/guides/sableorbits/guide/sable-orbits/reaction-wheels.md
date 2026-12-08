@@ -9,9 +9,9 @@ item_ids:
   - sableorbits:reaction_wheel_20
 ---
 
-# Reaction Wheels
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+# Reaction Wheels
 
 A powered Reaction Wheel reduces the spin of an assembled ship. Use it while lifting a station or maneuvering in orbit. A moving ship can still drift after its spin stops.
 

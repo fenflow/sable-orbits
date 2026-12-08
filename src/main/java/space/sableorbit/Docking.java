@@ -107,7 +107,7 @@ public final class Docking {
     }
 
     public static TileEntityOrbitalStation receivingPort(OrbitalStation station) {
-        if (station == null) return null;
+        if (station == null || !station.hasStation) return null;
         var nativePort = station.getPort();
         if (nativePort == null) return null;
         // Ordinary NTM ports can stow the previous craft; leave that selection to NTM.
@@ -132,7 +132,12 @@ public final class Docking {
     public static boolean redirect(Entity passenger,double x,double z) {
         var server = passenger.getServer();
         if (server == null) return false;
-        var station = addressed(server,(int)Math.floor(x),(int)Math.floor(z));
+        int targetX = (int)Math.floor(x), targetZ = (int)Math.floor(z);
+        if (EmergencyLandingQueue.reservesAddress(server, OrbitalStation.gridOf(targetX), OrbitalStation.gridOf(targetZ))) {
+            if (passenger.getRootVehicle() instanceof EntityRideableRocket rocket) Berth.abortApproach(rocket);
+            return true;
+        }
+        var station = addressed(server,targetX,targetZ);
         if (station == null) return false;
         var dock = receivingPort(Stations.nativeStation(station));
         if (dock == null) {

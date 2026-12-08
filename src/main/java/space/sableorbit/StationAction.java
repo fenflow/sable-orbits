@@ -1,6 +1,8 @@
 package space.sableorbit;
 
 import com.hbm.api.energymk2.IEnergyHandlerMK2;
+import com.hbm.blocks.multiblock.MultiblockCoreIndex;
+import com.hbm.blocks.multiblock.MultiblockSurface;
 import com.hbm.tileentity.bomb.TileEntityCharge;
 import com.hbm.tileentity.machine.TileEntityLockableBase;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -40,6 +42,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -207,10 +210,7 @@ record StationAction(StationAction.Type type, CompoundTag data) {
         var pos = context.origin.offset(shift);
         var hull = Sable.HELPER.getContaining(context.level, context.origin);
         if (type.fields.contains(Field.TARGET)) {
-            if (context.level.isOutsideBuildHeight(pos) || Sable.HELPER.getContaining(context.level, pos) != hull) {
-                return Result.FAILED;
-            }
-            if (hull == null && !context.level.getWorldBorder().isWithinBounds(pos)) return Result.FAILED;
+            if (!validTarget(context.level, pos, hull)) return Result.FAILED;
             if (!context.level.hasChunkAt(pos)) return Result.WAIT;
         }
         return switch (type) {
@@ -226,7 +226,8 @@ record StationAction(StationAction.Type type, CompoundTag data) {
                 context.setRedstone.accept(type == Type.REDSTONE_ON ? Integer.MAX_VALUE : type == Type.REDSTONE_OFF ? 0 : -1);
                 yield Result.DONE;
             }
-            case SET_BLOCK, REMOVE_BLOCK, OPEN, CLOSE, UNLOCK, LOCK, ARM_CHARGE, WAIT_FOR_HE -> editBlock(context, pos);
+            case SET_BLOCK, REMOVE_BLOCK, OPEN, CLOSE, UNLOCK, LOCK, ARM_CHARGE -> editBlock(context, pos);
+            case WAIT_FOR_HE -> waitForEnergy(context.level, pos, hull);
             case DROP_ITEM -> dropItem(context, dropPoint(context.level, hull, pos));
             case LOOT -> dropLoot(context, dropPoint(context.level, hull, pos));
             case SPAWN -> spawn(context.level, dropPoint(context.level, hull, pos));
@@ -240,6 +241,11 @@ record StationAction(StationAction.Type type, CompoundTag data) {
             case SKY_TRAIT -> skyTrait(context, hull instanceof ServerSubLevel serverHull ? serverHull : null,
                 worldPoint(hull, Vec3.atCenterOf(pos)));
         };
+    }
+
+    private static boolean validTarget(ServerLevel level, BlockPos pos, SubLevel hull) {
+        return !level.isOutsideBuildHeight(pos) && Sable.HELPER.getContaining(level, pos) == hull
+            && (hull != null || level.getWorldBorder().isWithinBounds(pos));
     }
 
     StationDestruction.Kind destructionKind() {
@@ -325,8 +331,7 @@ record StationAction(StationAction.Type type, CompoundTag data) {
     private Result editBlock(Context context, BlockPos pos) {
         var world = context.level;
         var state = world.getBlockState(pos);
-        if (state.getDestroySpeed(world, pos) < 0 || !Protection.mayAlter(world, pos,
-                Protection.Source.NONE, Protection.Cause.PLACEMENT)) return Result.FAILED;
+        if (!mayEditBlock(world, pos, state)) return Result.FAILED;
         var tile = world.getBlockEntity(pos);
         return switch (type) {
             case SET_BLOCK -> setBlock(world, pos);
@@ -355,18 +360,38 @@ record StationAction(StationAction.Type type, CompoundTag data) {
                 }
                 yield Result.DONE;
             }
-            case WAIT_FOR_HE -> {
-                if (!(tile instanceof IEnergyHandlerMK2 energy)) yield Result.FAILED;
-                long required = Math.max(1, integer(Field.HE));
-                if (energy.getPower() < required) yield Result.WAIT;
-                if (flag(Field.CONSUME)) {
-                    energy.usePower(required);
-                    tile.setChanged();
-                }
-                yield Result.DONE;
-            }
             default -> Result.FAILED;
         };
+    }
+
+    private Result waitForEnergy(ServerLevel level, BlockPos pos, SubLevel hull) {
+        var state = level.getBlockState(pos);
+        if (!mayEditBlock(level, pos, state)) return Result.FAILED;
+        var energyPos = pos;
+        if (MultiblockSurface.isFoldedCell(state)) {
+            long owner = MultiblockCoreIndex.lookup(level, pos);
+            if (owner == Long.MIN_VALUE) return Result.FAILED;
+            energyPos = BlockPos.of(owner);
+            if (!validTarget(level, energyPos, hull)) return Result.FAILED;
+            if (!level.hasChunkAt(energyPos)) return Result.WAIT;
+            if (!MultiblockSurface.coreClaims(level, energyPos, pos)
+                    || !mayEditBlock(level, energyPos, level.getBlockState(energyPos))) return Result.FAILED;
+        }
+
+        var tile = level.getBlockEntity(energyPos);
+        if (!(tile instanceof IEnergyHandlerMK2 energy)) return Result.FAILED;
+        long required = Math.max(1, integer(Field.HE));
+        if (energy.getPower() < required) return Result.WAIT;
+        if (flag(Field.CONSUME)) {
+            energy.usePower(required);
+            tile.setChanged();
+        }
+        return Result.DONE;
+    }
+
+    private static boolean mayEditBlock(ServerLevel level, BlockPos pos, BlockState state) {
+        return state.getDestroySpeed(level, pos) >= 0
+            && Protection.mayAlter(level, pos, Protection.Source.NONE, Protection.Cause.PLACEMENT);
     }
 
     private Result setBlock(ServerLevel level, BlockPos pos) {

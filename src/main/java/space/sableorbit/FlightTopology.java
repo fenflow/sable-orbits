@@ -58,6 +58,7 @@ final class FlightTopology {
     }
 
     private List<SubLevel> findNeighbors(ServerSubLevel part) {
+        if (BlackHoleFractures.freshFragment(part)) return List.of();
         if (wires == null) wires = Flight.wiresLoaded() ? ShipWires.adjacency(level) : Map.of();
         if (bounds == null) {
             var plots = Stations.loaded(level);
@@ -82,6 +83,7 @@ final class FlightTopology {
                 if (plot != null) connected.add(plot);
             }
         }
+        connected.removeIf(neighbor -> neighbor instanceof ServerSubLevel plot && BlackHoleFractures.freshFragment(plot));
         return connected;
     }
 

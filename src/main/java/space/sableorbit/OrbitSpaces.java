@@ -3,7 +3,9 @@ package space.sableorbit;
 import com.ntmspace.orbit.Orbit;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelObserver;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import java.io.IOException;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
@@ -88,6 +90,7 @@ public final class OrbitSpaces extends SavedData {
     }
     static void restore(MinecraftServer server) {
         var store = data(server);
+        EmergencyLandingQueue.restore(server);
         Hooks.watchNativeMigrations(server.getLevel(Orbit.ORBIT));
         for (String name : List.copyOf(store.names)) {
             if (store.discardedEditors.contains(name)) scheduleRetirement(open(server, name, false));
@@ -259,6 +262,7 @@ public final class OrbitSpaces extends SavedData {
         server.forgeGetWorldMap().put(key, level);
         server.markWorldsDirty();
         if (remember) data(server).remember(name);
+        if (StationAssemblyEditor.isEditor(level)) trackEditorHulls(level);
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
         if (StationAssemblyEditor.isEditor(level)) {
             var physics = dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem.get(level);
@@ -266,6 +270,19 @@ public final class OrbitSpaces extends SavedData {
         }
         OrbitHazards.updateVacancy(level);
         return level;
+    }
+
+    private static void trackEditorHulls(ServerLevel level) {
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null) return;
+        // Install after the level constructor has restored Sable's saved tickets.
+        container.addObserver(new SubLevelObserver() {
+            @Override
+            public void onSubLevelAdded(SubLevel added) {
+                if (added instanceof ServerSubLevel hull) container.addForceLoadTicket(hull, Stations.TICKET, "assembly_editor");
+            }
+        });
+        for (var hull : container.getAllSubLevels()) container.addForceLoadTicket(hull, Stations.TICKET, "assembly_editor");
     }
 
     static ServerLevel newLevel(MinecraftServer server, ResourceKey<Level> key, net.minecraft.world.level.dimension.LevelStem stem,

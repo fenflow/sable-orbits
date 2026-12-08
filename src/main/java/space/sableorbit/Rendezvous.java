@@ -17,10 +17,19 @@ final class Rendezvous {
     static final double ARRIVAL_CLEARANCE = 150;
 
     static List<ServerSubLevel> stations(MinecraftServer server) {
+        return stations(server, false);
+    }
+
+    static List<ServerSubLevel> trackedStations(MinecraftServer server) {
+        return stations(server, true);
+    }
+
+    private static List<ServerSubLevel> stations(MinecraftServer server, boolean includePending) {
         var result = new ArrayList<ServerSubLevel>();
         for (var level : server.getAllLevels()) if (OrbitSpaces.isolated(level))
             for (var part : Stations.loaded(level))
-                if (Stations.root(part) == part && Stations.nativeStation(part) != null && StationLife.intact(part)) result.add(part);
+                if (Stations.root(part) == part && (includePending || !EmergencyLandingQueue.pending(part))
+                        && Stations.nativeStation(part) != null && StationLife.intact(part)) result.add(part);
         return result;
     }
     static boolean linked(CompoundTag tag) { return tag.hasUUID("host") || !tag.getCompound("guests").isEmpty(); }
@@ -38,6 +47,7 @@ final class Rendezvous {
         var a = Stations.nativeStation(guest);
         var b = Stations.nativeStation(host);
         return guest != host && current(guest) && current(host) && !StationWorkshop.isPreviewOrbit(host.getLevel())
+            && !EmergencyLandingQueue.pending(guest) && !EmergencyLandingQueue.pending(host)
             && !Stations.info(guest).contains(LooseStations.EXPIRES)
             && !linked(Stations.info(guest)) && !Stations.info(host).hasUUID("host")
             && !DockedTravel.active(guest) && !DockedTravel.active(host)
@@ -165,6 +175,7 @@ final class Rendezvous {
 
     private static Departure departure(ServerSubLevel actor, ServerSubLevel other, DistanceChecks checks) {
         if (actor == other || !current(actor) || !current(other) || actor.getLevel() != other.getLevel()
+                || EmergencyLandingQueue.pending(actor) || EmergencyLandingQueue.pending(other)
                 || DockedTravel.active(actor) || DockedTravel.active(other)) return null;
         var a = Stations.nativeStation(actor);
         var b = Stations.nativeStation(other);
@@ -348,7 +359,7 @@ final class Rendezvous {
         contacts.remove(detached);
     }
 
-    private static void clearVisit(CompoundTag tag) {
+    static void clearVisit(CompoundTag tag) {
         for (String key : List.of("host", "guests", "hostLeave", "guestLeave", "publicVisit")) tag.remove(key);
     }
 }

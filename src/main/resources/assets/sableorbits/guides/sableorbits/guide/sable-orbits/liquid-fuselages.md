@@ -57,9 +57,9 @@ item_ids:
   - ntmspace:mp_fuselage_20_hydrazine
 ---
 
-# Liquid and Adjustable Fuselages
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+# Liquid and Adjustable Fuselages
 
 Place an NTM Space-compatible liquid fuselage on the hull to use it as a fuel tank. Check the item tooltip for its placed capacity in millibuckets. Leave the full placement outline clear of blocks and entities.
 

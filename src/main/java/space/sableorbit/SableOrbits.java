@@ -36,6 +36,8 @@ public class SableOrbits {
         bus.addListener(DerelictStatus::register);
         bus.addListener(RendezvousSky::register);
         NeoForge.EVENT_BUS.addListener(StationStructures::register);
+        NeoForge.EVENT_BUS.addListener(StationLootContainers::preventLockedMining);
+        NeoForge.EVENT_BUS.addListener(StationLootContainers::preventLockedBreak);
         NeoForge.EVENT_BUS.addListener(LooseStations::loggedOut);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent e) ->
             e.getServer().getPlayerList().getPlayers().forEach(LooseStations::remember));
@@ -79,6 +81,7 @@ public class SableOrbits {
         });
         NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post e) -> {
             if (e.getLevel() instanceof ServerLevel level) {
+                BlastPressure.tick(level);
                 Stations.tick(level);
                 FallingStations.tick(level);
             }

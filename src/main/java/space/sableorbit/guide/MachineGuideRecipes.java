@@ -7,9 +7,12 @@ import com.hbm.inventory.fluid.FluidStack;
 import com.hbm.inventory.recipes.ArcFurnaceRecipes;
 import com.hbm.inventory.recipes.ArcWelderRecipes;
 import com.hbm.inventory.recipes.CentrifugeRecipes;
+import com.hbm.inventory.recipes.CrystallizerRecipes;
+import com.hbm.inventory.recipes.CyclotronRecipes;
 import com.hbm.inventory.recipes.LiquefactionRecipes;
 import com.hbm.inventory.recipes.PressRecipes;
 import com.hbm.inventory.recipes.ShredderRecipes;
+import com.hbm.inventory.recipes.SILEXRecipes;
 import com.hbm.inventory.recipes.SolderingRecipes;
 import com.hbm.inventory.recipes.SolidificationRecipes;
 import com.hbm.inventory.recipes.anvil.AnvilRecipes;
@@ -35,6 +38,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import org.jetbrains.annotations.Nullable;
 
 /** Read the recipe rows received from the current server. This class is used only by the client viewers. */
@@ -48,6 +52,8 @@ public final class MachineGuideRecipes {
         Map.entry("hbm:blast_furnace", "hbm:machine_blast_furnace"),
         Map.entry("hbm:centrifuge", "hbm:machine_centrifuge"),
         Map.entry("hbm:chemical_plant", "hbm:machine_chemical_plant"),
+        Map.entry("hbm:crystallizer", "hbm:machine_crystallizer"),
+        Map.entry("hbm:cyclotron", "hbm:machine_cyclotron"),
         Map.entry("hbm:liquefaction", "hbm:machine_liquefactor"),
         Map.entry("hbm:mixer", "hbm:machine_mixer"),
         Map.entry("hbm:plasma_forge", "hbm:fusion_plasma_forge"),
@@ -55,9 +61,12 @@ public final class MachineGuideRecipes {
         Map.entry("hbm:press", "hbm:machine_press"),
         Map.entry("hbm:purex", "hbm:machine_purex"),
         Map.entry("hbm:shredder", "hbm:machine_shredder"),
+        Map.entry("hbm:silex", "hbm:machine_silex"),
         Map.entry("hbm:soldering", "hbm:machine_soldering_station"),
         Map.entry("hbm:solidification", "hbm:machine_solidifier"),
-        Map.entry("ntmspace:vacuum_circuit", "ntmspace:machine_vacuum_circuit")
+        Map.entry("ntmspace:vacuum_circuit", "ntmspace:machine_vacuum_circuit"),
+        Map.entry("minecraft:smelting", "minecraft:furnace"),
+        Map.entry("minecraft:blasting", "minecraft:blast_furnace")
     );
 
     private MachineGuideRecipes() {}
@@ -66,17 +75,36 @@ public final class MachineGuideRecipes {
         var client = Minecraft.getInstance();
         var connection = client.getConnection();
         if (client.level == null || connection == null) return null;
-        var holder = connection.getRecipeManager().byKey(id).orElse(null);
-        if (holder == null || !(holder.value() instanceof RecipeTables.TableRecipe<?> recipe)) return null;
-
-        var type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
+        var recipes = connection.getRecipeManager();
+        var holder = recipes.byKey(id).orElse(null);
+        if (GeneralConfig.enableExpensiveMode && id.getNamespace().equals("hbm")) {
+            String path = id.getPath();
+            if (path.equals("anvil_construction/machine_assembly_machine")) {
+                holder = recipes.byKey(id.withSuffix("_expensive")).orElse(null);
+            } else if (path.startsWith("precision_assembler/")) {
+                holder = recipes.byKey(id.withSuffix(".enable_528.expensive_mode"))
+                    .or(() -> recipes.byKey(id.withSuffix(".expensive_mode"))).orElse(holder);
+            }
+        }
+        if (holder == null) return null;
+        var type = BuiltInRegistries.RECIPE_TYPE.getKey(holder.value().getType());
         var machineId = type == null ? null : MACHINES.get(type.toString());
         if (machineId == null) return null;
         var machine = BuiltInRegistries.ITEM.get(ResourceLocation.parse(machineId)).getDefaultInstance();
         if (machine.isEmpty()) return null;
 
+        if (holder.value() instanceof AbstractCookingRecipe cooking) {
+            var display = new Display(machine);
+            for (var ingredient : cooking.getIngredients()) {
+                var options = ingredient.getItems();
+                if (options.length > 0) display.inputs.add(new MachineGuideRecipe.Input(Arrays.asList(options)));
+            }
+            display.output(cooking.getResultItem(client.level.registryAccess()), 1);
+            display.ticks = cooking.getCookingTime();
+            return display.finish();
+        }
         // Global HBM tables can still contain the previous world's row until their own sync packet arrives.
-        return describe(machine, recipe.value());
+        return holder.value() instanceof RecipeTables.TableRecipe<?> recipe ? describe(machine, recipe.value()) : null;
     }
 
     private static @Nullable MachineGuideRecipe describe(ItemStack machine, Object row) {
@@ -140,9 +168,35 @@ public final class MachineGuideRecipes {
                 display.inputs(List.of(recipe.input()));
                 recipe.outputs().forEach(output -> display.output(output.stack(), output.chance()));
             }
+            case CrystallizerRecipes.Row recipe -> {
+                display.inputs(List.of(recipe.input()));
+                recipe.requires().ifPresent(tag -> display.inputs(List.of(new TagStack(tag))));
+                display.inputFluids.add(fluid(recipe.acid()));
+                display.output(recipe.output().stack(), recipe.output().chance());
+                display.ticks = recipe.duration();
+            }
+            case CyclotronRecipes.Row recipe -> {
+                display.inputs(List.of(recipe.input()));
+                display.input(Either.right(recipe.particle()));
+                display.output(recipe.output().stack(), 1);
+                if (recipe.antimatter() > 0) display.detail("Antimatter produced · " + recipe.antimatter() + " mB");
+            }
             case ShredderRecipes.Row recipe -> {
                 display.input(recipe.input());
                 display.output(recipe.output().stack(), recipe.chance());
+            }
+            case SILEXRecipes.Row recipe -> {
+                display.inputs(List.of(recipe.input()));
+                var laser = recipe.laserStrength();
+                if (laser != com.hbm.items.machine.ItemFELCrystal.EnumWavelengths.NULL) {
+                    display.details.add(Component.translatable(laser.name).withStyle(laser.textColor));
+                }
+                int weight = recipe.outputs().stream().mapToInt(SILEXRecipes.WeightedOut::weight).sum();
+                if (weight > 0) {
+                    for (var output : recipe.outputs()) display.outputWithChance(output.data().stack(), (float) output.weight() / weight);
+                }
+                if (recipe.fluidConsumed() > 0) display.detail("Fluid consumed · " + recipe.fluidConsumed() + " mB");
+                if (recipe.fluidProduced() > 0) display.detail("Fluid produced · " + recipe.fluidProduced() + " mB");
             }
             case LiquefactionRecipes.Row recipe -> {
                 display.input(recipe.input());
@@ -166,7 +220,7 @@ public final class MachineGuideRecipes {
     private static final class Display {
         private final ItemStack machine;
         private final List<MachineGuideRecipe.Input> inputs = new ArrayList<>();
-        private final List<ItemStack> outputs = new ArrayList<>();
+        private final List<MachineGuideRecipe.Output> outputs = new ArrayList<>();
         private final List<MachineGuideRecipe.Fluid> inputFluids = new ArrayList<>();
         private final List<MachineGuideRecipe.Fluid> outputFluids = new ArrayList<>();
         private final List<Component> details = new ArrayList<>();
@@ -223,12 +277,15 @@ public final class MachineGuideRecipes {
 
         private void output(ItemStack stack, float chance) {
             if (stack == null || stack.isEmpty()) return;
-            outputs.add(stack.copy());
+            outputs.add(new MachineGuideRecipe.Output(stack.copy(), null));
             if (chance < 1) {
-                var percent = java.text.NumberFormat.getPercentInstance();
-                percent.setMaximumFractionDigits(2);
-                details.add(stack.getHoverName().copy().append(" • " + percent.format(chance)));
+                details.add(stack.getHoverName().copy().append(" • " + MachineGuideRecipe.Output.formatChance(chance)));
             }
+        }
+
+        private void outputWithChance(ItemStack stack, float chance) {
+            if (stack == null || stack.isEmpty()) return;
+            outputs.add(new MachineGuideRecipe.Output(stack.copy(), chance));
         }
 
         private static void appendFluids(List<MachineGuideRecipe.Fluid> target, FluidStack[] fluids) {

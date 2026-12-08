@@ -16,6 +16,7 @@ import com.hbm.tileentity.network.TileEntityFluidValve;
 import com.hbm.uninos.graph.LevelNodeGraph;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import java.util.ArrayList;
@@ -23,6 +24,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 
 final class StationMachines {
     // Plot serialization includes blocks and inventories. HBM keeps ownership and network graphs per level.
@@ -67,22 +69,8 @@ final class StationMachines {
                 var state = tile.getBlockState();
                 var core = MultiblockSurface.foldedCore(state);
                 if (core != null) {
-                    core.visitPlacedCells(level, pos, state.getValue(BlockMultiblockCore.FACING), (cell, mask) -> {
-                        if (!part.getPlot().contains(new ChunkPos(cell)) || !level.hasChunkAt(cell)
-                                || !core.isCellOf(level.getBlockState(cell))) return;
-                        long owner = MultiblockCoreIndex.lookup(level, cell);
-                        if (present) {
-                            if (owner != pos.asLong()) {
-                                if (hasLiveOwner(level, cell, owner)) return;
-                                MultiblockCoreIndex.put(level, cell, pos);
-                            }
-                        } else {
-                            if (owner != pos.asLong()) return;
-                            MultiblockCoreIndex.remove(level, cell);
-                        }
-                        level.invalidateCapabilities(cell);
-                        LevelNodeGraph.invalidateEndpointsAround(level, cell);
-                    });
+                    updateMultiblock(level, pos, core, state.getValue(BlockMultiblockCore.FACING),
+                        cell -> part.getPlot().contains(new ChunkPos(cell)), present);
                 } else if (state.getBlock() instanceof BlockCable || state.getBlock() instanceof BlockCablePaintable
                         || state.getBlock() instanceof WireCoated) {
                     var graph = PowerGraph.get(level);
@@ -99,6 +87,25 @@ final class StationMachines {
                 }
             }
         }
+    }
+
+    static void updateMultiblock(ServerLevel level, BlockPos pos, BlockMultiblockCore core, Direction facing,
+                                 Predicate<BlockPos> includes, boolean present) {
+        core.visitPlacedCells(level, pos, facing, (cell, mask) -> {
+            if (!includes.test(cell) || !level.hasChunkAt(cell) || !core.isCellOf(level.getBlockState(cell))) return;
+            long owner = MultiblockCoreIndex.lookup(level, cell);
+            if (present) {
+                if (owner != pos.asLong()) {
+                    if (hasLiveOwner(level, cell, owner)) return;
+                    MultiblockCoreIndex.put(level, cell, pos);
+                }
+            } else {
+                if (owner != pos.asLong()) return;
+                MultiblockCoreIndex.remove(level, cell);
+            }
+            level.invalidateCapabilities(cell);
+            LevelNodeGraph.invalidateEndpointsAround(level, cell);
+        });
     }
 
     private static boolean hasLiveOwner(ServerLevel level, BlockPos cell, long address) {

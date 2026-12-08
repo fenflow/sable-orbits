@@ -1,52 +1,60 @@
 ---
 navigation:
-  title: Depth Ores and Mining Charges
+  title: "Depth Ore Deposits"
   parent: sableorbits:hbm/index.md
   position: 810
 item_ids:
-  - hbm:stone_depth
-  - hbm:stone_depth_nether
-  - hbm:cluster_depth_iron
-  - hbm:cluster_depth_titanium
-  - hbm:cluster_depth_tungsten
-  - hbm:ore_depth_borax
-  - hbm:ore_depth_cinnabar
-  - hbm:ore_depth_nether_neodymium
-  - hbm:ore_depth_nether_nitan
-  - hbm:ore_depth_zirconium
-  - hbm:det_miner
   - hbm:charge_miner
   - hbm:charge_semtex
+  - hbm:stone_depth
+  - hbm:stone_depth_nether
 ---
 
-# Depth Ores and Mining Charges
+# Depth Ore Deposits
 
-Depth rock forms around deep mineral deposits. The Overworld has deposits below its ordinary ores, and the Nether has its own formations near the roof. Ordinary pickaxes have trouble with depth rock. The wiki identifies Bismuth, Chlorophyte, and Mese tools, as well as mining charges, as ways to open it.
+<WikiImage file="RGVwdGhfcm9ja192c19zdG9uZS5wbmc" />
 
-![Depth ores](../figures/depth_ores.png)
+Left: Vanilla stone / Right: Depth Rock
+
+**Depth Ore** **Deposits** are special ores that form deep underground in the overworld and in the nether roof. The only tools capable of directly mining depth ore are the  [bismuth pickaxe](mining-tools.md),  [chlorophyte pickaxe](mining-tools.md), and the  [mese pickaxe](mining-tools.md). They are likely going to be the ideal block to use [mining charges](mining-charge.md) with.
 
 ## Uses
 
-| Ore-bearing depth rock | Typical useful drop |
-| --- | --- |
-| Iron, Titanium, or Tungsten | The matching crystal |
-| Zirconium | Splinters |
-| Cinnabar | Cinnabar pieces for the mercury chain |
-| Borax | Borax |
-| Nether Neodymium | Neodymium fragments |
+Depth rock allows to get some more difficult materials in mid to early game. When broken, they drop 1 crystal of that material, with some exceptions. The following materials can be found within:
 
-Plain depth rock and a mineral-bearing cluster have different drops. Survey the deposit first. Clear a route through the layer if it obstructs a [Large Mining Drill](mining-and-bedrock.md).
+- [Iron](iron.md)
+- [Titanium](titanium.md)
+- [Tungsten](tungsten.md)
+- [Zirconium](zirconium.md)
 
-## Detonation
+  - Drops ~3 splinters instead
+- [Cinnabar](cinnabar.md) ([Mercury](../fluids/mercury.md))
 
-The standard Mining Charge is a redstone-triggered Minecraft block. It breaks a small area of surrounding blocks so their loot can be collected. Clear adjacent machines before powering it. The timed charge gives you time to step away. The timed Semtex variant clears a larger area and can modify the loot with Fortune.
+  - Drops ~3 pieces instead
+- [Borax](borax.md)
 
-## Crafting
+  - Drops 1 borax
+- Nether [Neodymium](rare-earth-elements.md#neodymium)
 
-Use the workbench recipe for the regular charge. Check which variant you are crafting and whether the terrain around it can be discarded.
+  - Drops ~3 fragments instead
 
-<Recipe id="hbm:charge_miner" fallbackText="" />
+## Trivia
 
-[HBM's Nuclear Tech Wiki — Depth Ore Deposits](https://nucleartech.wiki/wiki/Depth_Ore_Deposits) · [Mining Charge](https://nucleartech.wiki/wiki/Mining_Charge)
+- Depth rock drops itself instead of a material.
 
-Wiki image credits · [Depth ores, uploaded by Wolfy123](https://nucleartech.wiki/wiki/File:Depth_ores.png)
+## Gallery
+
+<WikiImage file="RGVwdGhfb3Jlcy5wbmc" />
+
+In order of the above list, left to right
+
+## Wiki attribution
+
+[Depth Ore Deposits](https://nucleartech.wiki/wiki/Depth_Ore_Deposits) · [Revision 21797](https://nucleartech.wiki/w/index.php?oldid=21797) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=Depth_Ore_Deposits&action=history)
+
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Depth rock vs stone.png](https://nucleartech.wiki/wiki/File:Depth_rock_vs_stone.png) · Wolfy123
+- [Depth ores.png](https://nucleartech.wiki/wiki/File:Depth_ores.png) · Wolfy123

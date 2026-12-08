@@ -3,17 +3,13 @@ navigation:
   title: Orbital Stations and First Launch
   parent: sableorbits:sable-orbits/index.md
   position: 10
-item_ids:
-  - ntmspace:rp_sc_20
-  - ntmspace:orbital_station
-  - ntmspace:orbital_station_port
 ---
 
 # Orbital Stations and First Launch
 
 A station in Sable Orbits is a physical ship. You can take its deck, machines and crew into orbit around the body you launch from, then move the hull, dock it to other ships, or use it as a base.
 
-![Orbital Station](../figures/orbital_station.png)
+<WikiImage file="T3JiaXRhbF9TdGF0aW9uLnBuZw" />
 
 ## Launching
 

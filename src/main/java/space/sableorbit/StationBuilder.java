@@ -1,10 +1,23 @@
 package space.sableorbit;
 
+import com.hbm.blocks.generic.BlockLoot.TileEntityLoot;
+import com.ntmspace.orbit.Orbit;
+import com.ntmspace.rocket.DriveBody;
+import com.ntmspace.world.SolarSystem;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.stream.Stream;
+import net.minecraft.FileUtil;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -59,6 +72,9 @@ final class StationBuilder {
         Mode(String label) { this.label = label; }
     }
 
+    private record ExportTarget(ResourceLocation id, boolean assembly) {}
+    private record PilePlacement(BlockPos pos, Direction face, SubLevel plot) {}
+
     private static final class Session {
         Mode mode = Mode.EDIT;
         ResourceLocation dimension;
@@ -68,7 +84,11 @@ final class StationBuilder {
         BlockEntity editing;
         boolean editingLoot;
         boolean editingAssembly;
+        PilePlacement placingPile;
         ResourceLocation draftToPlace;
+        ResourceLocation templateId;
+        ResourceLocation draftId;
+        ExportTarget export;
 
         void enter(ServerLevel level) {
             var next = level.dimension().location();
@@ -80,7 +100,9 @@ final class StationBuilder {
             editing = null;
             editingLoot = false;
             editingAssembly = false;
+            placingPile = null;
             draftToPlace = null;
+            export = null;
             mode = Mode.EDIT;
         }
     }
@@ -111,7 +133,7 @@ final class StationBuilder {
             if (!canBuild(player)) return InteractionResultHolder.fail(player.getItemInHand(hand));
             if (player instanceof ServerPlayer server) {
                 var session = session(server);
-                if (StationAssemblyEditor.editing(server)) openAssembly(server, session);
+                if (StationAssemblyEditor.editing(server) || StationWorkshop.isAssemblyPlaytest(server)) openAssembly(server, session);
                 else open(server, session, null);
             }
             return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide);
@@ -143,7 +165,7 @@ final class StationBuilder {
         switch (session.mode) {
             case EDIT -> {
                 var tile = level.getBlockEntity(pos);
-                if (tile instanceof StationTrigger.Tile) open(player, session, tile);
+                if (tile instanceof StationTrigger.Tile || tile instanceof TileEntityLoot) open(player, session, tile);
                 else if (StationLootContainers.supported(tile)) openLoot(player, session, tile);
                 else {
                     var salvage = StationSalvage.tileAt(level, pos);
@@ -160,7 +182,9 @@ final class StationBuilder {
             case PICK_ASSEMBLY -> {
                 StationAssemblyEditor.pick(player, pos);
                 session.mode = Mode.EDIT;
-                openAssembly(player, session);
+                var state = new CompoundTag();
+                state.putBoolean("ShowHullTools", true);
+                openAssembly(player, session, state);
             }
             case PLACE_DRAFT -> {
                 if (session.draftToPlace != null && StationWorkshop.placeDraft(player, session.draftToPlace, next) != 0) {
@@ -171,15 +195,27 @@ final class StationBuilder {
                     overlay(player, session);
                 }
             }
-            case ITEM_PROP, PILE -> {
+            case ITEM_PROP -> {
                 var display = player.getOffhandItem();
-                if (display.isEmpty() && session.mode == Mode.ITEM_PROP) {
+                if (display.isEmpty()) {
                     player.sendSystemMessage(Component.literal("Hold the item to display in your off hand."));
                     return;
                 }
-                var error = session.mode == Mode.PILE ? StationSalvage.placePile(player, next, display, StationSalvage.Reward.EMPTY)
-                    : StationSalvage.captureItem(player, next, display, StationSalvage.Reward.EMPTY);
-                placed(player, session, next, error);
+                placed(player, session, next, StationSalvage.captureItem(player, next, display, StationSalvage.Reward.EMPTY));
+            }
+            case PILE -> {
+                if (!sameFrame(level, pos, next)) {
+                    player.sendSystemMessage(Component.literal("Choose a face with room for the pile on the same hull."));
+                    return;
+                }
+                var error = StationLootPiles.placementError(player, next);
+                if (error != null) {
+                    player.sendSystemMessage(error);
+                    return;
+                }
+                var placement = new PilePlacement(next, context.getClickedFace(), Sable.HELPER.getContaining(level, next));
+                session.mode = Mode.EDIT;
+                open(player, session, null, new CompoundTag(), placement);
             }
         }
     }
@@ -200,12 +236,27 @@ final class StationBuilder {
     }
 
     private static void open(ServerPlayer player, Session session, BlockEntity tile) {
+        open(player, session, tile, new CompoundTag());
+    }
+
+    private static void open(ServerPlayer player, Session session, BlockEntity tile, CompoundTag data) {
+        open(player, session, tile, data, null);
+    }
+
+    private static void open(ServerPlayer player, Session session, BlockEntity tile, CompoundTag data, PilePlacement placement) {
         session.editor = UUID.randomUUID();
         session.editing = tile;
         session.editingLoot = false;
         session.editingAssembly = false;
-        var data = new CompoundTag();
-        if (tile instanceof StationTrigger.Tile trigger) {
+        session.placingPile = placement;
+        session.export = null;
+        boolean nativePile = placement != null || tile instanceof TileEntityLoot;
+        if (nativePile) {
+            data.putBoolean("NativePile", true);
+            if (tile instanceof TileEntityLoot pile) {
+                StationLootPiles.writeItems(data, StationLootPiles.items(pile), player.registryAccess());
+            }
+        } else if (tile instanceof StationTrigger.Tile trigger) {
             session.inspected = trigger.getBlockPos();
             data = StationTrigger.writeRules(trigger.rules());
             data.putBoolean("Draft", trigger.draft());
@@ -221,22 +272,20 @@ final class StationBuilder {
             saveReward(data, salvage.reward(), player.registryAccess());
             if (!salvage.display().isEmpty()) data.put("Display", salvage.display().save(player.registryAccess()));
         }
-        if (tile == null) {
-            var templates = new ListTag();
-            try (var ids = StationWorkshop.listTemplates(player.serverLevel())) {
-                ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)
-                    .forEach(id -> templates.add(StringTag.valueOf(id)));
-            }
-            data.put("Templates", templates);
+        if (tile == null && !nativePile) {
+            data.put("Templates", listIds(StationWorkshop.listTemplates(player.serverLevel())));
+            if (session.templateId != null) data.putString("TemplateId", session.templateId.toString());
+            data.putBoolean("Editing", StationAssemblyEditor.editing(player));
+            data.putBoolean("Playtest", StationWorkshop.hasPlaytest(player));
         }
-        if (tile != null) data.put("AvailableLoot", availableLoot(player.serverLevel()));
-        if (tile != null && session.mark != null && sameFrame(player.serverLevel(), tile.getBlockPos(), session.mark)) {
+        if (tile != null && !nativePile) data.put("AvailableLoot", availableLoot(player.serverLevel()));
+        if (tile != null && !nativePile && session.mark != null && sameFrame(player.serverLevel(), tile.getBlockPos(), session.mark)) {
             var offset = session.mark.subtract(tile.getBlockPos());
             if (tile instanceof StationTrigger.Tile trigger) offset = StationTrigger.toStoredOffset(trigger.getBlockState(), offset);
             data.putLong("Mark", offset.asLong());
         }
         data.putString("Mode", session.mode.name());
-        int editor = tile instanceof StationTrigger.Tile ? Open.TRIGGER : tile == null ? Open.WORKSHOP : Open.SALVAGE;
+        int editor = tile instanceof StationTrigger.Tile ? Open.TRIGGER : tile == null && !nativePile ? Open.WORKSHOP : Open.SALVAGE;
         PacketDistributor.sendToPlayer(player, new Open(session.editor, editor, data));
     }
 
@@ -267,15 +316,15 @@ final class StationBuilder {
         if (player.getServer().getPlayerList().getPlayer(player.getUUID()) == player) overlay(player, session(player));
     }
 
-    static void saveReward(CompoundTag data, StationSalvage.Reward reward, net.minecraft.core.HolderLookup.Provider registries) {
-        var items = new net.minecraft.nbt.ListTag();
+    static void saveReward(CompoundTag data, StationSalvage.Reward reward, HolderLookup.Provider registries) {
+        var items = new ListTag();
         for (var stack : reward.stacks()) if (!stack.isEmpty()) items.add(stack.save(registries));
         data.put("Reward", items);
         if (reward.lootTable() != null) data.putString("Loot", reward.lootTable().toString());
         else data.remove("Loot");
     }
 
-    private static StationSalvage.Reward loadReward(CompoundTag data, net.minecraft.core.HolderLookup.Provider registries) {
+    private static StationSalvage.Reward loadReward(CompoundTag data, HolderLookup.Provider registries) {
         var items = data.getList("Reward", Tag.TAG_COMPOUND);
         var stacks = new java.util.ArrayList<ItemStack>();
         for (int i = 0; i < Math.min(items.size(), 24); i++) {
@@ -290,6 +339,10 @@ final class StationBuilder {
         if (!canBuild(player) || (!player.getMainHandItem().is(WAND.get()) && !player.getOffhandItem().is(WAND.get()))) return;
         var session = session(player);
         if (!packet.token().equals(session.editor)) return;
+        if (session.export != null) {
+            handleExport(player, session, packet.data());
+            return;
+        }
         if (session.editingLoot) {
             handleLoot(player, session, packet.data());
             return;
@@ -297,32 +350,31 @@ final class StationBuilder {
         session.editor = null;
         if (session.editingAssembly) {
             session.editingAssembly = false;
-            if (packet.data().getString("AssemblyOp").equals("tools")) {
-                open(player, session, null);
-                return;
-            }
-            if (packet.data().getString("AssemblyOp").equals("pick")) {
-                session.mode = Mode.PICK_ASSEMBLY;
-                player.displayClientMessage(Component.literal(Mode.PICK_ASSEMBLY.label), true);
-                return;
-            }
-            if (packet.data().getString("AssemblyOp").equals("start_new")) {
-                var data = packet.data();
-                boolean started = data.contains("SaveDraft", Tag.TAG_BYTE)
-                    && StationAssemblyEditor.startNew(player, data.getBoolean("SaveDraft"),
-                        ResourceLocation.tryParse(data.getString("DraftId"))) == 1;
-                openAssembly(player, session(player), started);
-                return;
-            }
-            StationAssemblyEditor.apply(player, packet.data());
-            if (packet.data().getString("AssemblyOp").equals("inspect")
-                    || packet.data().getString("AssemblyOp").equals("preview_pose")) overlay(player, session);
-            else openAssembly(player, session);
+            handleAssembly(player, session, packet.data());
             return;
         }
         var tile = session.editing;
+        var placement = session.placingPile;
         session.editing = null;
+        session.placingPile = null;
+        if (placement != null) {
+            var level = player.serverLevel();
+            var pos = placement.pos();
+            if (Sable.HELPER.getContaining(level, pos) != placement.plot()) {
+                player.sendSystemMessage(Component.literal("The selected hull is no longer available."));
+                return;
+            }
+            var items = StationLootPiles.readItems(packet.data(), player.registryAccess());
+            var failure = StationLootPiles.place(player, pos, placement.face(), items);
+            if (failure != null) player.sendSystemMessage(failure);
+            else player.displayClientMessage(Component.literal("HBM loot pile placed"), true);
+            return;
+        }
         if (tile == null) {
+            if (packet.data().contains("WorkshopOp", Tag.TAG_STRING)) {
+                handleWorkshop(player, session, packet.data());
+                return;
+            }
             if (packet.data().getBoolean("OpenAssembly")) {
                 openAssembly(player, session);
                 return;
@@ -332,11 +384,12 @@ final class StationBuilder {
                 return;
             }
             if (packet.data().contains("PlaceTemplate", Tag.TAG_STRING)) {
-                var id = ResourceLocation.tryParse(packet.data().getString("PlaceTemplate"));
+                var id = resourceId(packet.data(), "PlaceTemplate");
                 if (id == null || StationWorkshop.findTemplate(player.serverLevel(), id).isEmpty()) {
                     player.sendSystemMessage(Component.literal("No saved structure with that template ID."));
                     return;
                 }
+                session.templateId = id;
                 session.draftToPlace = id;
                 session.mode = Mode.PLACE_DRAFT;
                 player.displayClientMessage(Component.literal(Mode.PLACE_DRAFT.label + " " + id), true);
@@ -354,7 +407,8 @@ final class StationBuilder {
         }
         var level = player.serverLevel();
         var pos = tile.getBlockPos();
-        if (level.getBlockEntity(pos) != tile || player.getEyePosition().distanceToSqr(StationTrigger.worldPoint(level, pos)) > 144) {
+        if (!level.hasChunkAt(pos) || level.getBlockEntity(pos) != tile
+                || player.getEyePosition().distanceToSqr(StationTrigger.worldPoint(level, pos)) > 144) {
             player.sendSystemMessage(Component.literal("The edited block moved out of reach or was replaced."));
             return;
         }
@@ -383,6 +437,12 @@ final class StationBuilder {
                 }
             }
             trigger.configure(rules, packet.data().getBoolean("Draft"));
+        } else if (tile instanceof TileEntityLoot pile) {
+            var failure = StationLootPiles.edit(player, pile, StationLootPiles.readItems(packet.data(), player.registryAccess()));
+            if (failure != null) {
+                player.sendSystemMessage(failure);
+                return;
+            }
         } else if (tile instanceof StationSalvage.Tile salvage) {
             salvage.configure(loadReward(packet.data(), player.registryAccess()),
                 ItemStack.parseOptional(player.registryAccess(), packet.data().getCompound("Display")));
@@ -391,34 +451,225 @@ final class StationBuilder {
         overlay(player, session);
     }
 
+    private static void handleWorkshop(ServerPlayer player, Session session, CompoundTag data) {
+        var operation = data.getString("WorkshopOp");
+        var id = resourceId(data, "TemplateId");
+        if (id != null) session.templateId = id;
+        switch (operation) {
+            case "save" -> {
+                var state = new CompoundTag();
+                if (id == null) state.putString("Notice", "Enter a valid template ID.");
+                else if (StationWorkshop.save(player, id) == 1) state.putString("Notice", "Saved " + id + ".");
+                else state.putString("Notice", "Could not save the selection. See chat for details.");
+                open(player, session, null, state);
+            }
+            case "validate", "test_orbit", "test_falling" -> {
+                var template = id != null && StationWorkshop.findTemplate(player.serverLevel(), id).isPresent() ? id : null;
+                if (operation.equals("validate")) StationWorkshop.validate(player, template);
+                else StationWorkshop.test(player, operation.equals("test_orbit") ? StationStructures.Kind.ORBITAL
+                    : StationStructures.Kind.FALLING, template);
+            }
+            case "add_template" -> {
+                if (id != null && StationAssemblyEditor.addTemplate(player, id) == 1) {
+                    openAssembly(player, session(player));
+                } else {
+                    var state = new CompoundTag();
+                    state.putString("Notice", id == null ? "Enter a valid template ID." : "Could not add the template. See chat for details.");
+                    open(player, session(player), null, state);
+                }
+            }
+            case "enter", "leave" -> {
+                int result = operation.equals("enter") ? StationAssemblyEditor.enter(player, null) : StationAssemblyEditor.leave(player);
+                if (result == 0) open(player, session(player), null);
+            }
+            case "reset_test" -> StationWorkshop.reset(player);
+            case "leave_test" -> StationWorkshop.leave(player);
+            case "export_menu" -> {
+                if (id != null) openExport(player, session, new ExportTarget(id, false), new CompoundTag());
+                else {
+                    var state = new CompoundTag();
+                    state.putString("Notice", "Enter a valid template ID.");
+                    open(player, session, null, state);
+                }
+            }
+        }
+    }
+
+    private static void handleAssembly(ServerPlayer player, Session session, CompoundTag data) {
+        var operation = data.getString("AssemblyOp");
+        var id = resourceId(data, "DraftId");
+        if (id != null) session.draftId = id;
+        var state = new CompoundTag();
+        switch (operation) {
+            case "tools" -> {
+                open(player, session, null);
+                return;
+            }
+            case "pick" -> {
+                session.mode = Mode.PICK_ASSEMBLY;
+                player.displayClientMessage(Component.literal(Mode.PICK_ASSEMBLY.label), true);
+                return;
+            }
+            case "save_draft", "start_new" -> {
+                boolean starting = operation.equals("start_new");
+                boolean saving = !starting || data.getBoolean("SaveDraft");
+                if (starting && !data.contains("SaveDraft", Tag.TAG_BYTE)) return;
+                if (saving && id == null) state.putString("Notice", "Enter a valid assembly ID.");
+                else if (saving && !data.getBoolean("Overwrite") && assemblyExists(player.serverLevel(), id)) {
+                    state.putString("ConfirmOverwrite", id.toString());
+                    state.putString("ConfirmOperation", operation);
+                } else if (starting) {
+                    boolean started = StationAssemblyEditor.startNew(player, saving, id) == 1;
+                    state.putBoolean("StartedNew", started);
+                    if (started) session.draftId = null;
+                    else state.putString("Notice", "Could not start a new assembly. See chat for details.");
+                } else {
+                    var captured = StationAssemblyEditor.captureDraft(player);
+                    boolean saved = captured.isPresent() && StationWorkshop.saveAssembly(player, id, captured.get()) == 1;
+                    state.putString("Notice", saved ? "Saved " + id + "." : "Could not save the assembly. See chat for details.");
+                }
+            }
+            case "load" -> {
+                if (id != null && StationAssemblyEditor.load(player, id) == 1) return;
+                state.putString("Notice", id == null ? "Enter a valid assembly ID." : "Could not load the assembly. See chat for details.");
+            }
+            case "load_template" -> {
+                var template = resourceId(data, "TemplateId");
+                if (template == null || StationAssemblyEditor.addTemplate(player, template) == 0) {
+                    state.putString("Notice", "Could not add the template. See chat for details.");
+                }
+            }
+            case "enter" -> { if (StationAssemblyEditor.enter(player, null) == 1) return; }
+            case "leave" -> { if (StationAssemblyEditor.leave(player) == 1) return; }
+            case "validate" -> {
+                StationWorkshop.validateAssembly(player);
+                return;
+            }
+            case "test" -> { if (StationWorkshop.testAssembly(player) == 1) return; }
+            case "reset_test" -> { if (StationWorkshop.reset(player) == 1) return; }
+            case "leave_test" -> { if (StationWorkshop.leave(player) == 1) return; }
+            case "export_menu" -> {
+                if (id != null) {
+                    openExport(player, session, new ExportTarget(id, true), state);
+                    return;
+                }
+                state.putString("Notice", "Enter a valid assembly ID.");
+            }
+            case "inspect", "preview_pose" -> {
+                StationAssemblyEditor.apply(player, data);
+                overlay(player, session);
+                return;
+            }
+            case "focus", "main", "remove", "name", "apply_pose", "cancel_pose" -> {
+                StationAssemblyEditor.apply(player, data);
+                state.putBoolean("ShowHullTools", true);
+            }
+            case "new_part", "physics" -> StationAssemblyEditor.apply(player, data);
+            default -> { return; }
+        }
+        openAssembly(player, session(player), state);
+    }
+
+    private static boolean assemblyExists(ServerLevel level, ResourceLocation id) {
+        try (var ids = StationWorkshop.listAssemblies(level)) {
+            return ids.anyMatch(id::equals);
+        }
+    }
+
+    private static ResourceLocation resourceId(CompoundTag data, String key) {
+        var value = data.getString(key).strip();
+        var id = value.isEmpty() || value.length() > 128 ? null : ResourceLocation.tryParse(value);
+        return id != null && FileUtil.decomposePath(id.getPath()).result().isPresent() ? id : null;
+    }
+
     private static void openLoot(ServerPlayer player, Session session, BlockEntity container) {
         session.editor = UUID.randomUUID();
         session.editing = container;
         session.editingLoot = true;
         session.editingAssembly = false;
+        session.placingPile = null;
+        session.export = null;
         var current = container == null ? null : StationLootContainers.table(container);
         lootEditor(player, session, current);
     }
 
     private static void openAssembly(ServerPlayer player, Session session) {
-        openAssembly(player, session, false);
+        openAssembly(player, session, new CompoundTag());
     }
 
-    private static void openAssembly(ServerPlayer player, Session session, boolean startedNew) {
+    private static void openAssembly(ServerPlayer player, Session session, CompoundTag state) {
         session.editor = UUID.randomUUID();
         session.editing = null;
         session.editingLoot = false;
         session.editingAssembly = true;
-        var data = StationAssemblyEditor.screen(player);
-        data.putBoolean("StartedNew", startedNew);
-        var assemblies = new ListTag();
-        try (var ids = StationWorkshop.listAssemblies(player.serverLevel())) {
-            ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)
-                .forEach(id -> assemblies.add(StringTag.valueOf(id)));
-        }
-        data.put("Assemblies", assemblies);
+        session.placingPile = null;
+        session.export = null;
+        var data = StationAssemblyEditor.screen(player).merge(state);
+        if (session.draftId != null) data.putString("DraftId", session.draftId.toString());
+        data.putBoolean("HasDraft", StationAssemblyEditor.hasDraft(player));
+        data.putBoolean("Playtest", StationWorkshop.hasPlaytest(player));
+        data.put("Assemblies", listIds(StationWorkshop.listAssemblies(player.serverLevel())));
+        data.put("Templates", listIds(StationWorkshop.listTemplates(player.serverLevel())));
         overlay(player, session);
         PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.ASSEMBLY, data));
+    }
+
+    private static ListTag listIds(Stream<ResourceLocation> ids) {
+        var list = new ListTag();
+        try (ids) {
+            ids.map(ResourceLocation::toString).filter(id -> id.length() <= 128).distinct().sorted().limit(2500)
+                .forEach(id -> list.add(StringTag.valueOf(id)));
+        }
+        return list;
+    }
+
+    private static void openExport(ServerPlayer player, Session session, ExportTarget target, CompoundTag data) {
+        var bodies = new ListTag();
+        var pending = new ArrayDeque<>(SolarSystem.KERBOL.satellites);
+        while (!pending.isEmpty()) {
+            var body = pending.removeFirst();
+            pending.addAll(body.satellites);
+            if (DriveBody.of(body) == null) continue;
+            var entry = new CompoundTag();
+            entry.putString("Id", body.name);
+            entry.putString("Name", body.name.substring(0, 1).toUpperCase(Locale.ROOT) + body.name.substring(1));
+            entry.putBoolean("Falling", Orbit.isLandable(body));
+            bodies.add(entry);
+        }
+        data.put("Bodies", bodies);
+        data.putString("Id", target.id().toString());
+        data.putBoolean("Assembly", target.assembly());
+        session.editor = UUID.randomUUID();
+        session.editing = null;
+        session.placingPile = null;
+        session.export = target;
+        PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.EXPORT, data));
+    }
+
+    private static void handleExport(ServerPlayer player, Session session, CompoundTag request) {
+        var target = session.export;
+        var operation = request.getString("ExportOp");
+        if (operation.equals("export")) {
+            StationStructures.Kind kind = null;
+            var name = request.getString("Kind");
+            for (var option : StationStructures.Kind.values()) if (option.name().equals(name)) kind = option;
+            var selected = request.getList("Bodies", Tag.TAG_STRING);
+            if (kind == null || selected.size() > 128) return;
+            var bodies = new LinkedHashSet<String>();
+            for (int index = 0; index < selected.size(); index++) bodies.add(selected.getString(index));
+            if (StationWorkshop.export(player, target.id(), List.copyOf(bodies), kind, target.assembly()) == 0) {
+                var state = new CompoundTag();
+                state.putString("Notice", "Export failed. See chat for details.");
+                state.putString("Kind", kind.name());
+                state.put("Selected", selected);
+                openExport(player, session, target, state);
+                return;
+            }
+        } else if (!operation.equals("back")) return;
+        var state = new CompoundTag();
+        if (operation.equals("export")) state.putString("Notice", "Exported " + target.id() + ". See chat for the datapack path.");
+        if (target.assembly()) openAssembly(player, session(player), state);
+        else open(player, session(player), null, state);
     }
 
     private static void lootEditor(ServerPlayer player, Session session, ResourceLocation id) {
@@ -510,11 +761,12 @@ final class StationBuilder {
         static final int LOOT = 3;
         static final int ASSEMBLY = 4;
         static final int LOOT_REPLY = 5;
+        static final int EXPORT = 6;
 
         private static final Type<Open> TYPE = new Type<>(id("workshop_open"));
         private static final StreamCodec<RegistryFriendlyByteBuf, Open> CODEC = StreamCodec.of((buf, value) -> {
             buf.writeUUID(value.token); buf.writeVarInt(value.editor); buf.writeNbt(value.data);
-        }, buf -> new Open(buf.readUUID(), buf.readVarInt(), readTag(buf)));
+        }, buf -> new Open(buf.readUUID(), buf.readVarInt(), readTag(buf, 2 * 1024 * 1024)));
         @Override public Type<Open> type() { return TYPE; }
     }
 
@@ -535,7 +787,11 @@ final class StationBuilder {
     }
 
     private static CompoundTag readTag(RegistryFriendlyByteBuf buffer) {
-        var tag = buffer.readNbt(NbtAccounter.create(256 * 1024));
+        return readTag(buffer, 256 * 1024);
+    }
+
+    private static CompoundTag readTag(RegistryFriendlyByteBuf buffer, int limit) {
+        var tag = buffer.readNbt(NbtAccounter.create(limit));
         return tag instanceof CompoundTag compound ? compound : new CompoundTag();
     }
 

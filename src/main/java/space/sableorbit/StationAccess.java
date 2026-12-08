@@ -4,7 +4,10 @@ import com.ntmspace.tileentity.station.TileEntityOrbitalStationComputer;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -51,19 +54,19 @@ final class StationAccess {
     }
 
     static boolean setPin(MinecraftServer server, CompoundTag access, UUID actor, String pin) {
-        if (!validPin(pin) || !access.hasUUID("owner") || !access.getUUID("owner").equals(actor) || configured(access)) return false;
+        if (!validPin(pin) || !canManage(access, actor) || configured(access)) return false;
         writePin(server, access, pin);
         return true;
     }
 
     static boolean changePin(MinecraftServer server, CompoundTag access, UUID actor, UUID displayedSalt, String pin) {
-        if (!validPin(pin) || !canManage(access, actor) || !access.getUUID("salt").equals(displayedSalt)) return false;
+        if (!validPin(pin) || !canManage(access, actor) || !configured(access) || !access.getUUID("salt").equals(displayedSalt)) return false;
         writePin(server, access, pin);
         return true;
     }
 
     static boolean canManage(CompoundTag access, UUID actor) {
-        return configured(access) && access.hasUUID("owner") && access.getUUID("owner").equals(actor);
+        return access.hasUUID("owner") && access.getUUID("owner").equals(actor);
     }
 
     private static Cipher ownerCipher(MinecraftServer server, UUID salt, int mode) throws GeneralSecurityException {
@@ -91,7 +94,7 @@ final class StationAccess {
     }
 
     static String ownerPin(MinecraftServer server, CompoundTag access, UUID actor) {
-        if (!canManage(access, actor)) return "";
+        if (!canManage(access, actor) || !configured(access)) return "";
         var sealed = access.getByteArray("ownerPin");
         if (sealed.length != 20) return "";
         try {
@@ -121,8 +124,7 @@ final class StationAccess {
 
     static boolean member(CompoundTag tag, UUID actor) {
         var access = tag.getCompound(KEY);
-        return access.hasUUID("owner") && actor.equals(access.getUUID("owner"))
-            || access.getCompound("team").contains(actor.toString());
+        return canManage(access, actor) || access.getCompound("team").contains(actor.toString());
     }
 
     static boolean publicRendezvous(CompoundTag tag) {
@@ -131,11 +133,6 @@ final class StationAccess {
 
     static boolean admits(CompoundTag tag, UUID actor) {
         return publicRendezvous(tag) || member(tag, actor);
-    }
-
-    static boolean canOperate(CompoundTag tag, UUID actor, UUID verifiedSalt) {
-        var access = tag.getCompound(KEY);
-        return member(tag, actor) || verifiedSalt != null && configured(access) && verifiedSalt.equals(access.getUUID("salt"));
     }
 
     static boolean matches(MinecraftServer server, CompoundTag tag, String pin) {
@@ -241,14 +238,16 @@ final class StationAccess {
                         Hooks.computer(player, computer.getBlockPos());
                         return;
                     }
-                    claim(location.tag, player.getUUID(), level.getServer().overworld().getGameTime());
+                    var prior = location.tag.getCompound(KEY);
+                    boolean firstClaim = !prior.hasUUID("owner") || prior == placement(computer);
+                    var access = claim(location.tag, player.getUUID(), level.getServer().overworld().getGameTime());
                     computer.setChanged();
                     if (location.root != null) {
                         computer.getPersistentData().remove(PREFLIGHT);
                         Rendezvous.saveRoot(location.root);
                     }
-                    if (PinMenu.inRange(player, computer) && !configured(location.tag.getCompound(KEY)))
-                        Hooks.computer(player, computer.getBlockPos());
+                    if (firstClaim && PinMenu.inRange(player, computer) && canManage(access, player.getUUID()) && !configured(access))
+                        PinMenu.setup(player, computer, location.root);
                 }
             }));
             break;
@@ -264,9 +263,21 @@ final class StationAccess {
         String id = recruit.getUUID().toString();
         if (access.getCompound("team").contains(id) || access.getCompound("invited").contains(id)) return false;
         Rendezvous.entries(access, "invited").putBoolean(id, true);
-        recruit.displayClientMessage(net.minecraft.network.chat.Component.literal("You were invited to the team of "
-            + station.name + ". Open Team on its station computer to respond."), false);
         Rendezvous.saveRoot(root);
+        showInvitation(recruit, root, Stations.info(root));
+        return true;
+    }
+
+    static boolean showInvitation(ServerPlayer recruit, ServerSubLevel root, CompoundTag tag) {
+        if (root == null || !tag.getCompound(KEY).getCompound("invited").contains(recruit.getUUID().toString())) return false;
+        var station = Stations.nativeStation(root);
+        if (station == null) return false;
+        String id = root.getUniqueId().toString();
+        recruit.sendSystemMessage(Component.literal("Join the team aboard " + station.name + "? ")
+            .append(Component.literal("[Accept]").withStyle(ChatFormatting.GREEN).withStyle(style ->
+                style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + StationCommand.TEAM_COMMAND + " accept " + id))))
+            .append(" ").append(Component.literal("[Decline]").withStyle(ChatFormatting.RED).withStyle(style ->
+                style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + StationCommand.TEAM_COMMAND + " decline " + id)))));
         return true;
     }
 

@@ -1,36 +1,50 @@
 ---
 navigation:
-  title: StarDar
+  title: "StarDar (NTM: Space)"
   parent: sableorbits:space/index.md
   position: 30
 item_ids:
   - ntmspace:machine_stardar
-  - ntmspace:hard_drive
 ---
-# StarDar
 
-The StarDar maps the star system and prepares navigation drives. Inspect a body and choose a landing site before committing fuel to a trip.
+# StarDar (NTM: Space)
 
-![StarDar](../figures/machine_stardar.png)
+|  |  |
+| --- | --- |
+| <WikiCellImage item="ntmspace:crystal_cleaned" /> | **This page is about a topic/feature from the [NTM: Space](ntm-space.md) [fork](https://en.wikipedia.org/wiki/Fork_%28software_development%29) of the mod.** |
+
+<WikiImage file="TWFjaGluZV9TdGFyRGFyLnBuZw" />
+
+The StarDar
+
+The **StarDar** is a [pseudo-multiblock machine](https://nucleartech.wiki/wiki/Category:Multiblock_machines) that is used to program [hard drives](hard-drive.md) before they get processed in the [drive processor](drive-processor.md).
 
 ## Crafting
 
+The StarDar is crafted in the assembly machine with the following recipe:
+
+[Assembly Machine](../hbm/assembly.md)
+
 <MachineRecipe id="ntmspace:assembly_machine/stardar" />
 
-<MachineRecipe id="ntmspace:soldering/hard_drive" />
+## Usage
 
-## Plan a landing
+<WikiImage file="U3RhcmRhcl9HVUkucG5n" />
 
-1. Place the dish with room for its structure and open its map. Select a planet or moon to inspect it.
-2. Use the survey to check the terrain and set the landing coordinates. Bring a second blank drive for the return destination.
-3. Insert an Empty Hard Drive and write the selected destination. Use the [Drive Processor](drive-processor.md) before putting the planetary drive into a rocket or station computer.
+The GUI of the StarDar.
 
-## Station drives
+The GUI has several elements: a large map allowing you to see and focus on specific bodies, a [hard drive](hard-drive.md) slot, the RAD button to focus on the current body, the ORB button to program a new orbital station into the inserted hard drive and a SLF button to program the current body into the hard drive.
 
-The **ORB** control prepares a drive for NTM’s station-payload workflow. Keep a clone for the crewed arrival. A Sable-built ship creates its station address on reaching orbit. Use one of its [station computers](../sable-orbits/station-computers.md) to write that station’s drive.
+To program a hard drive, first click on the body you want to land on i.e Duna to focus on it. Once it has focused, click again to "land" on it and then pick your landing spot by clicking one last time to program it into the hard drive.
 
-If you want mission controls in another room, link a [StarDar Remote Access Console](stardar-remote.md) to the dish.
+## Wiki attribution
 
-[StarDar in the NTM: Space overview](https://nucleartech.wiki/wiki/NTM%3A_Space#New_Machines) and [Orbital Station](https://nucleartech.wiki/wiki/Orbital_Station_%28NTM%3A_Space%29).
+[StarDar (NTM: Space)](https://nucleartech.wiki/wiki/StarDar_%28NTM:_Space%29) · [Revision 24722](https://nucleartech.wiki/w/index.php?oldid=24722) · [Contributors and revision history](https://nucleartech.wiki/w/index.php?title=StarDar_%28NTM%3A_Space%29&action=history)
 
-Wiki image credits · [StarDar, uploaded by Mellow](https://nucleartech.wiki/wiki/File:Machine_StarDar.png)
+Text by HBM's Nuclear Tech Wiki contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Layout adapted for the in-game guide. [Wiki copyright information](https://nucleartech.wiki/wiki/Nuclear_Tech_Wiki:Copyrights).
+
+Image credits
+
+- [Machine StarDar.png](https://nucleartech.wiki/wiki/File:Machine_StarDar.png) · Mellow · CC BY-SA 4.0
+- [Stardar GUI.png](https://nucleartech.wiki/wiki/File:Stardar_GUI.png) · Iamnotmega · CC BY-SA 4.0
+- [Slot Cleaned Mineral Crystals.png](https://nucleartech.wiki/wiki/File:Slot_Cleaned_Mineral_Crystals.png)

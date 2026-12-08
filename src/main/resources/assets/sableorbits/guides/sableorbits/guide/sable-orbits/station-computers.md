@@ -11,7 +11,7 @@ item_ids:
 
 The Orbital Station Computer is a full-range navigation and access console for an [assembled orbital station](orbital-stations.md). It plans interplanetary transfers, writes station addresses onto drives, and controls which visiting ships may approach. For a starter ship that will stay within one system, see the [Basic Station Computer](basic-station-computer.md).
 
-![Orbital Station Computer](../figures/slot_orbital_station_computer.png)
+<ItemImage id="ntmspace:orbital_station_computer" />
 
 ## Crafting
 
@@ -19,14 +19,14 @@ The Orbital Station Computer is a full-range navigation and access console for a
 
 ## Set up the console
 
-The first player to place a station computer on the hull claims it. Right-click the computer with an empty hand and set a four-digit PIN. Before launch or after landing, the owner can use sneak-right-click with an empty hand to manage access. In orbit, open **Access** to rename the station, change the PIN, or toggle **Public rendezvous**. The toggle admits visiting ships. Visitors still need the PIN to open the console unless they belong to the station team.
+The first player to place a station computer on the hull claims it and can set a four-digit rendezvous PIN. Before launch or after landing, the owner can use sneak-right-click with an empty hand to manage access. In orbit, open **Access** to rename the station, set its PIN, or toggle **Public rendezvous**. Private rendezvous requires the PIN for visitors outside the host's team. Public rendezvous admits visitors directly.
 
 ## Fly and manage the station
 
 - **Flight** accepts one drive in the navigation slot. Insert an Empty Hard Drive and select **Write station disk** to label it with the station's current name and address.
 - **Transfer to planet** starts the route on a processed planetary drive. Read the fuel quote and supply the aligned thrusters before launching. **Land at disk** uses the landing coordinates on a processed surface drive for the body you currently orbit. [Planetary transfers and landing](planetary-flight.md)
 - **Stations** shows contacts around the current body. Select a station to see its orbit marker and the available rendezvous action. **Rendezvous** shows the stations linked to yours. [Rendezvous and separation](rendezvous.md)
-- Use **Team** to invite another player aboard. That player can accept or decline in their Team tab. The owner and team can operate the computer directly. Other pilots can unlock their open menu with the ship's PIN.
+- Use **Team** to invite another player aboard. They can accept or decline through chat while aboard. Computer controls are available to the owner and team without a PIN.
 
 Renaming changes the station directory. A previously written drive retains its printed label and still points to the same station.
 

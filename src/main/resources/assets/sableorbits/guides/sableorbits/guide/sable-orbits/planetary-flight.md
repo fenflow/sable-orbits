@@ -20,6 +20,6 @@ For a [docked rendezvous group](rendezvous.md), the ship that starts the transfe
 
 Use a processed surface drive for the body you currently orbit. End any visit first. In the Flight tab, select **Land at disk**. The whole connected hull enters the atmosphere at **Y 800** over the drive's coordinates. Bring a way to control descent from there.
 
-Keep the station drive after landing. The landed hull reserves its address and uses it again when flown back into orbit. If a computer and PIN are missing for five minutes, the hull attempts emergency reentry toward its saved launch coordinates.
+Keep the station drive after landing. The landed hull reserves its address and uses it again when flown back into orbit. A station that goes five minutes without a working computer or a configured PIN enters emergency descent. The intact hull falls like a meteor near a randomly chosen player on the ground of the current planet or moon. If nobody is on that surface, a crewed station falls at a random site on the same body, with its crew aboard. An empty station disappears from the orbital directory and waits for someone to land.
 
 [HBM's Nuclear Tech Wiki — Orbital Station (NTM: Space)](https://nucleartech.wiki/wiki/Orbital_Station_%28NTM%3A_Space%29)

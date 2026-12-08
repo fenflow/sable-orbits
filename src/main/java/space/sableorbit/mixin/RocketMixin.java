@@ -93,11 +93,13 @@ abstract class RocketMixin {
         if (disk == null || disk.body != DriveBody.ORBIT) return;
         // Keep native stage separation for touchdown. A finless spent stage would tip and explode on impact.
         // Stop before NTM enters DOCKING and asks the teleporter to change dimensions.
-        var root = Docking.addressed(server, disk.x * 1024, disk.z * 1024);
-        var target = rocket.getPersistentData();
-        if (root == null && !target.hasUUID("sableorbits_dock")) return;
-        if (root != null && (!target.hasUUID("sableorbits_dock") || root.getUniqueId().equals(target.getUUID("sableorbits_dock")))
-                && Docking.receivingPort(StationData.get(server).getStationFromPosition(disk.x * 1024, disk.z * 1024)) != null) return;
+        if (!EmergencyLandingQueue.reservesAddress(server, disk.x, disk.z)) {
+            var root = Docking.addressed(server, disk.x * 1024, disk.z * 1024);
+            var target = rocket.getPersistentData();
+            if (root == null && !target.hasUUID("sableorbits_dock")) return;
+            if (root != null && (!target.hasUUID("sableorbits_dock") || root.getUniqueId().equals(target.getUUID("sableorbits_dock")))
+                    && Docking.receivingPort(StationData.get(server).getStationFromPosition(disk.x * 1024, disk.z * 1024)) != null) return;
+        }
         Berth.abortApproach(rocket);
         destinationOverride = null;
         ci.cancel();
@@ -111,6 +113,12 @@ abstract class RocketMixin {
             rocket.getPersistentData().putDouble("sableorbits_departure",rocket.getY()-96);
         var disk = rocket.getDestination();
         if (disk == null || disk.body != DriveBody.ORBIT) return;
+        if (EmergencyLandingQueue.reservesAddress(rocket.getServer(), disk.x, disk.z)) {
+            if (rocket.getFirstPassenger() instanceof net.minecraft.server.level.ServerPlayer pilot)
+                pilot.displayClientMessage(net.minecraft.network.chat.Component.literal("The destination station is awaiting emergency descent."), false);
+            ci.cancel();
+            return;
+        }
         var struct = rocket.getRocket();
         if (struct != null && struct.capsule != null && RocketParts.STATION_CORE.equals(struct.capsule.id())) return;
         var station = StationData.get(rocket.getServer()).getStationFromPosition(disk.x*1024,disk.z*1024);

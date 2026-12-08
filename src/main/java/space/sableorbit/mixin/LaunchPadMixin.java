@@ -13,9 +13,13 @@ abstract class LaunchPadMixin {
     private void checkDock(CallbackInfoReturnable<Boolean> cir) {
         var pad = (TileEntityLaunchPadRocket)(Object)this;
         if (!cir.getReturnValue() || !(pad.getLevel() instanceof ServerLevel level)) return;
-        if (pad.rocket != null && pad.rocket.capsule != null && RocketParts.STATION_CORE.equals(pad.rocket.capsule.id())) return;
         var disk = NavDrives.destination(pad.getItem(TileEntityLaunchPadRocket.SLOT_DRIVE));
         if (disk == null || !disk.isOrbit()) return;
+        if (EmergencyLandingQueue.reservesAddress(level.getServer(), disk.x(), disk.z())) {
+            cir.setReturnValue(false);
+            return;
+        }
+        if (pad.rocket != null && pad.rocket.capsule != null && RocketParts.STATION_CORE.equals(pad.rocket.capsule.id())) return;
         var station = StationData.get(level.getServer()).getStationFromPosition(disk.x()*1024,disk.z()*1024);
         if (Docking.receivingPort(station) == null) cir.setReturnValue(false);
     }

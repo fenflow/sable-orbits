@@ -6,10 +6,12 @@ import guideme.compiler.tags.MdxAttrs;
 import guideme.document.DefaultStyles;
 import guideme.document.LytSize;
 import guideme.document.block.AlignItems;
+import guideme.document.block.LytBlock;
 import guideme.document.block.LytBlockContainer;
 import guideme.document.block.LytGuiSprite;
 import guideme.document.block.LytHBox;
 import guideme.document.block.LytParagraph;
+import guideme.document.block.LytSlot;
 import guideme.document.block.LytSlotGrid;
 import guideme.document.block.LytVBox;
 import guideme.libs.mdast.model.MdAstNode;
@@ -24,6 +26,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import net.minecraft.world.item.crafting.Ingredient;
+import org.jetbrains.annotations.Nullable;
 
 public final class GuideMachineRecipeTag extends BlockTagCompiler {
     private static final int GRID_COLUMNS = 4;
@@ -72,17 +75,14 @@ public final class GuideMachineRecipeTag extends BlockTagCompiler {
         for (var input : recipe.inputs()) inputs.add(Ingredient.of(input.options().stream()));
         appendFluidSlots(inputs, recipe.inputFluids());
 
-        var outputs = new ArrayList<Ingredient>();
-        for (var output : recipe.outputs()) outputs.add(Ingredient.of(output));
-        appendFluidSlots(outputs, recipe.outputFluids());
-
-        if (!inputs.isEmpty() || !outputs.isEmpty()) {
+        var outputs = outputSlots(recipe);
+        if (!inputs.isEmpty() || outputs != null) {
             var slots = new LytHBox();
             slots.setAlignItems(AlignItems.CENTER);
             slots.setGap(3);
             if (!inputs.isEmpty()) slots.append(grid(inputs));
             slots.append(new LytGuiSprite(GuiAssets.ARROW, new LytSize(24, 17)));
-            if (!outputs.isEmpty()) slots.append(grid(outputs));
+            if (outputs != null) slots.append(outputs);
             card.append(slots);
         }
 
@@ -90,6 +90,29 @@ public final class GuideMachineRecipeTag extends BlockTagCompiler {
         appendFluidAmounts(card, "Fluid outputs", recipe.outputFluids());
         for (var detail : recipe.details()) card.append(panelText(detail.getString()));
         parent.append(card);
+    }
+
+    private static @Nullable LytBlock outputSlots(MachineGuideRecipe recipe) {
+        var ingredients = new ArrayList<Ingredient>();
+        if (recipe.outputs().stream().noneMatch(output -> output.chance() != null)) {
+            for (var output : recipe.outputs()) ingredients.add(Ingredient.of(output.stack()));
+            appendFluidSlots(ingredients, recipe.outputFluids());
+            return ingredients.isEmpty() ? null : grid(ingredients);
+        }
+
+        var results = new LytVBox();
+        results.setGap(2);
+        for (var output : recipe.outputs()) {
+            var row = new LytHBox();
+            row.setGap(3);
+            row.setAlignItems(AlignItems.CENTER);
+            row.append(new LytSlot(output.stack()));
+            if (output.chance() != null) row.append(panelText(output.chanceLabel()));
+            results.append(row);
+        }
+        appendFluidSlots(ingredients, recipe.outputFluids());
+        if (!ingredients.isEmpty()) results.append(grid(ingredients));
+        return results;
     }
 
     private static LytParagraph panelText(String text) {

@@ -2,10 +2,14 @@ package space.sableorbit.guide;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.ShapedRecipe;
+import rearth.oracle.Oracle;
 import rearth.oracle.ui.widgets.FlowWidget;
 import rearth.oracle.ui.widgets.GridWidget;
 import rearth.oracle.ui.widgets.Insets;
@@ -13,10 +17,12 @@ import rearth.oracle.ui.widgets.ItemSlotWidget;
 import rearth.oracle.ui.widgets.ItemWidget;
 import rearth.oracle.ui.widgets.LabelWidget;
 import rearth.oracle.ui.widgets.TooltipMode;
+import rearth.oracle.ui.widgets.TextureWidget;
 import rearth.oracle.ui.widgets.UIComponent;
 import rearth.oracle.ui.widgets.WikiSurface;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -27,6 +33,36 @@ public final class OracleMachineRecipeWidget {
     private static final int MAX_COLUMNS = 8;
 
     private OracleMachineRecipeWidget() {}
+
+    public static UIComponent crafting(ResourceLocation id) {
+        var client = Minecraft.getInstance();
+        if (client.level == null || client.getConnection() == null) return null;
+        var holder = client.getConnection().getRecipeManager().byKey(id).orElse(null);
+        if (holder == null || !(holder.value() instanceof CraftingRecipe recipe)) return null;
+        var result = recipe.getResultItem(client.level.registryAccess());
+        var ingredients = recipe.getIngredients();
+        int columns = recipe instanceof ShapedRecipe shaped ? shaped.getWidth() : 3;
+        if (result.isEmpty() || columns < 1 || columns > 3 || ingredients.size() > columns * 3) return null;
+
+        var grid = new GridWidget(3, 3, ItemSlotWidget.SLOT_SIZE, ItemSlotWidget.SLOT_SIZE);
+        grid.setPadding(Insets.of(3));
+        for (int row = 0; row < 3; row++) {
+            for (int column = 0; column < 3; column++) {
+                int index = row * columns + column;
+                var options = column < columns && index < ingredients.size()
+                    ? Arrays.asList(ingredients.get(index).getItems()) : List.<ItemStack>of();
+                grid.set(row, column, new ItemSlotWidget(item(options)));
+            }
+        }
+
+        var card = FlowWidget.horizontal().gap(CARD_PADDING)
+            .verticalAlignment(FlowWidget.VerticalAlignment.CENTER);
+        card.setSurface(WikiSurface.BEDROCK_PANEL);
+        card.setPadding(Insets.of(CARD_PADDING));
+        return card.child(grid)
+            .child(new TextureWidget(ResourceLocation.fromNamespaceAndPath(Oracle.MOD_ID, "textures/arrow_empty.png"), 29, 16))
+            .child(new ItemSlotWidget(new ItemWidget(result)));
+    }
 
     public static UIComponent create(ResourceLocation id, int contentWidth) {
         var recipe = MachineGuideRecipes.find(id);
@@ -57,9 +93,18 @@ public final class OracleMachineRecipeWidget {
         }
 
         var ingredients = recipe.inputs().stream().map(input -> new ItemSlotWidget(item(input.options()))).toList();
-        var results = recipe.outputs().stream().map(stack -> new ItemSlotWidget(new ItemWidget(stack))).toList();
         addSection(card, "Inputs", ingredients, recipe.inputFluids(), innerWidth);
-        addSection(card, "Outputs", results, recipe.outputFluids(), innerWidth);
+        if (recipe.outputs().stream().anyMatch(output -> output.chance() != null)) {
+            card.child(new LabelWidget(Component.literal("Outputs").withStyle(ChatFormatting.BOLD)));
+            for (var output : recipe.outputs()) {
+                var slot = new ItemSlotWidget(new ItemWidget(output.stack()));
+                card.child(iconRow(slot, Component.literal(output.chanceLabel()), innerWidth));
+            }
+            addFluids(card, recipe.outputFluids(), innerWidth);
+        } else {
+            var results = recipe.outputs().stream().map(output -> new ItemSlotWidget(new ItemWidget(output.stack()))).toList();
+            addSection(card, "Outputs", results, recipe.outputFluids(), innerWidth);
+        }
         return card;
     }
 
@@ -77,6 +122,10 @@ public final class OracleMachineRecipeWidget {
             }
             card.child(grid);
         }
+        addFluids(card, fluids, width);
+    }
+
+    private static void addFluids(FlowWidget card, List<MachineGuideRecipe.Fluid> fluids, int width) {
         for (var fluid : fluids) {
             var tooltip = Component.literal(fluid.label());
             var icon = new ItemWidget(fluid.icon());

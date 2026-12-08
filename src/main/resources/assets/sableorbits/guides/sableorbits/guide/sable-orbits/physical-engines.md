@@ -34,9 +34,9 @@ item_ids:
   - ntmspace:mp_thruster_20_hydrazine
 ---
 
-# Placeable Rocket Engines
+> Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
 
-Note: This item doesn't have an official wiki article. It's usage have been extrapolated from code by an AI. Information can be incorrect.
+# Placeable Rocket Engines
 
 Sable Orbits lets you place native HBM and NTM Space rocket thrusters as engines on a physical ship. The same thruster items can also go into a [Vehicle Assembly Base](../space/rockets.md) to build conventional staged rockets.
 
