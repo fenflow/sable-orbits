@@ -15,6 +15,8 @@ Look and use your movement keys to steer. Jump and sneak move along your current
 
 When you leave a deck, you start with the velocity of the point where you stepped off. A spinning hull can send you away at an angle. Floating beside a ship keeps the free-flight controls even if you brush against the hull. Steer back toward the doorway or choose a stable surface to board.
 
+To push off in zero gravity, hit a nearby hull with an empty hand. The hull moves in the direction you punch and you drift the other way. Heavier hulls move less and push you back harder.
+
 Stray more than 256 blocks from the station and you can drop into reentry. Stay close during EVA, especially when visiting a hull that is drifting or preparing to separate.
 
 ## Walk inside the ship

@@ -2,10 +2,11 @@
   "required": true,
   "package": "space.sableorbit.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["PlacementOutlineAccess", "AttitudeTurnMixin", "AttitudeCameraMixin", "AttitudeModelMixin", "AttitudeDebugMixin", "AttitudeDeckYawMixin", "AttitudePickMixin", "DeckObjectRenderMixin",
+  "client": ["EvaPunchClientMixin", "PlacementOutlineAccess", "AttitudeTurnMixin", "AttitudeCameraMixin", "AttitudeModelMixin", "AttitudeDebugMixin", "AttitudeDeckYawMixin", "AttitudePickMixin", "DeckObjectRenderMixin",
     "MapSkyAccess", "MapCelestialsAccess", "RendezvousSkyMixin", "EvaInputMixin", "EvaSwimModelMixin", "EquipmentKeyMixin", "EquipmentOptionsMixin",
     "ParticleMotionMixin","ParticleDriftMixin","ParticleEmitterMixin", "StationExhaustMixin", "DeckCollisionMixin", "InterpolatorAccess", "EvaPositionMixin", "EvaSendMixin", "StaffLocksMixin", "OrbitCloudMixin", "OrbitHorizonMixin","BerthRenderMixin","DockPickMixin","DockDebugMixin", "TriggerDisguiseBreakingMixin", "SimulatedTetherPreviewMixin"],
   "mixins": [
+    "EvaPunchMixin",
     "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess", "WorkshopStructureSaveMixin", "WorkshopVanillaLootMixin", "WorkshopCrateLootMixin", "WorkshopNukeShockMixin", "TriggerDisguiseHardnessMixin", "StationSightMixin", "AssemblyHoldingAccess",
     "HbmVntImpulseMixin", "HbmLargeBlastImpulseMixin", "HbmNuclearBlastMixin", "HbmBalefireBlastMixin", "BlackHoleFractureMixin", "RemovedHullHeatMapMixin",
     "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "VentVolumeMixin", "AttitudeMovementMixin",

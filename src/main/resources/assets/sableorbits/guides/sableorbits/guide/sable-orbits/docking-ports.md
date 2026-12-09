@@ -44,7 +44,9 @@ To build a tunnel, put each door on its own Sable hull. A lever on the outer edg
 
 You keep your original gravity through the tunnel. Once you cross into the other ship, your view turns to match its deck over 20 ticks. Sneak to drop back through a floor opening.
 
-Two unpressurized cabins can connect. If an air vent tries to pressurize the passage, both cabins must hold air. A warning on the door means you need to seal the other cabin. The doors check again automatically.
+Two unpressurized cabins can connect. One oxygen-fed [Air Vent](../space/air-vent.md) can supply several docked ships through connected, sealed cabins. Each extra cabin and doorway adds to the volume the vent must fill. A solid wall covering the far opening can seal the end of a tunnel.
+
+If the next cabin leaks, the doors leading into it stay closed. Repair the leak and the doors will check again automatically. Disconnecting the supply leaves cabins beyond that link without oxygen unless another vent can reach them.
 
 <Recipe id="sableorbits:docking_door_40" fallbackText="" />
 

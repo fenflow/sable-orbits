@@ -82,11 +82,14 @@ final class DockingDoorTile extends DockingPortTile {
     }
 
     static void tickDoor(Level level, BlockPos pos, BlockState state, DockingDoorTile tile) {
-        if (!(level instanceof ServerLevel)) return;
+        if (!(level instanceof ServerLevel server)) return;
         // Never trust saved open sections until the matching joint and room checks have been restored.
         if (tile.resetSections) {
             tile.setPassable(false);
             tile.resetSections = false;
+            // Assembly can move the rim before its scheduled redstone tick runs.
+            // Recheck once after the plot has installed all of its sections.
+            if (!tile.powered()) ((DockingDoorBlock)state.getBlock()).refreshPower(server, pos, state);
         }
         serverTick(level, pos, state, tile);
         if (tile.chain == null && (tile.opening || tile.blocked)) tile.command(false, false);

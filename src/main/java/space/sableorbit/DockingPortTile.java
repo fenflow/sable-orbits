@@ -237,6 +237,19 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
             return plot == null ? center : plot.logicalPose().transformPosition(center);
         }
 
+        // Two doors on opposite walls of a short cabin can both be in range.
+        // The inside face must not claim a ship through the nearer doorway.
+        private boolean behindDoor(double depth) {
+            if (depth < .5) return false;
+            var normal = side(rear);
+            var origin = matingCenter(rear);
+            for (double step = .5; step <= depth; step++) {
+                var pos = BlockPos.containing(origin.relative(normal, step));
+                if (level.hasChunkAt(pos) && level.getBlockState(pos).getBlock() instanceof DockingDoorBlock) return true;
+            }
+            return false;
+        }
+
         private Socket reciprocal(ServerLevel server) {
             var peer = savedPeer.resolve(server);
             if (peer == null) return null;
@@ -441,6 +454,7 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
             double distance = difference.lengthSquared();
             if (!Double.isFinite(distance) || distance >= nearest || difference.dot(facing) < -.125
                     || difference.dot(opposite) > .125) return;
+            if (door() && (socket.behindDoor(difference.dot(facing)) || target.behindDoor(-difference.dot(opposite)))) return;
             // A closer, unpowered door still physically blocks capture through its rim.
             if (!target.free() || !candidate.powered()) {
                 if (!door()) return;

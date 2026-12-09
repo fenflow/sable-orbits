@@ -31,6 +31,7 @@ public class SableOrbits {
         bus.addListener(FlightVelocity::register);
         bus.addListener(Boarding::register);
         bus.addListener(EvaMove::register);
+        bus.addListener(EvaPunch::register);
         bus.addListener(PinMenu.Submit::register);
         bus.addListener(PinMenu.Rename::register);
         bus.addListener(ConsoleTarget::register);

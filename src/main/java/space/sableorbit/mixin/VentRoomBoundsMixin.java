@@ -73,9 +73,15 @@ abstract class VentRoomBoundsMixin implements GravityFrame.RoomBounds {
         else sableorbits$bounds.expandTo(cell.getX(), cell.getY(), cell.getZ());
     }
 
+    @Inject(method = "removeBlock", at = @At("RETURN"))
+    private void shrinkRoom(BlockPos cell, CallbackInfo ci) {
+        if (handler instanceof DockAir.SharedVent vent) vent.refreshVolume();
+    }
+
     @Inject(method = "clearBlob", at = @At("RETURN"))
     private void clearRoomBounds(CallbackInfo ci) {
         sableorbits$bounds = null;
+        if (handler instanceof DockAir.SharedVent vent) vent.refreshVolume();
     }
 
     @Override public boolean sableorbits$intersectsRoomBounds(BlockPos min, BlockPos max) {
