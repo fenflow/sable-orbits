@@ -15,6 +15,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -24,8 +25,9 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 @EventBusSubscriber(modid = "sableorbits", value = Dist.CLIENT)
@@ -37,7 +39,9 @@ public final class TetherRenderer {
     private static final double COLLAR_HALF_LENGTH = 1d / 16;
     private static TetherSync.Snapshot snapshot;
     private static long received;
-    private static Map<UUID, TetherSync.Strand> previous = Map.of();
+    private record Section(int first, int last, AABB bounds) {}
+    private record Geometry(TetherSync.Strand strand, TetherSync.Strand old, List<Section> sections, int[] coarseEnd) {}
+    private static List<Geometry> geometry = List.of();
 
     static void receive(TetherSync.Snapshot update) {
         var level = Minecraft.getInstance().level;
@@ -46,7 +50,9 @@ public final class TetherRenderer {
         if (snapshot != null && snapshot.dimension().equals(update.dimension())) {
             for (var strand : snapshot.strands()) old.put(strand.id(), strand);
         }
-        previous = old;
+        var next = new ArrayList<Geometry>(update.strands().size());
+        for (var strand : update.strands()) next.add(prepare(strand, old.get(strand.id())));
+        geometry = next;
         snapshot = update;
         received = level.getGameTime();
         if (SteelTethers.simulatedLoaded()) SimulatedTetherClient.update(level, update.strands());
@@ -67,7 +73,7 @@ public final class TetherRenderer {
         var level = Minecraft.getInstance().level;
         if (level != null && level.dimension().location().equals(snapshot.dimension()) && level.getGameTime() - received <= 16) return;
         snapshot = null;
-        previous = Map.of();
+        geometry = List.of();
         if (SteelTethers.simulatedLoaded()) SimulatedTetherClient.clear();
     }
 
@@ -86,22 +92,38 @@ public final class TetherRenderer {
         double fraction = Math.clamp((level.getGameTime() - received
             + event.getPartialTick().getGameTimeDeltaPartialTick(true)) / TetherSync.INTERVAL, 0, 1);
         var plots = SubLevelContainer.getContainer(level);
-        for (var strand : snapshot.strands()) {
+        for (var rope : geometry) {
+            var strand = rope.strand;
             boolean hovered = SteelTethers.simulatedLoaded() && SimulatedTetherClient.hovered(strand.id());
-            var old = previous.get(strand.id());
-            if (old != null && old.points().size() != strand.points().size()) old = null;
-            var centerline = centerline(strand, old, fraction, plots);
-            for (int i = 1; i < centerline.length; i++) {
-                var a = centerline[i - 1];
-                var b = centerline[i];
-                int light = LevelRenderer.getLightColor(level, BlockPos.containing(a.lerp(b, .5)));
-                drawSegment(pose, vertices, a.subtract(camera), b.subtract(camera), HALF_WIDTH,
-                    i == 1 || i == centerline.length - 1, hovered, light);
-                if (i < centerline.length - 1) {
-                    var tangent = b.subtract(a).normalize().add(centerline[i + 1].subtract(b).normalize()).normalize();
-                    var center = b.subtract(camera);
-                    var edge = tangent.scale(COLLAR_HALF_LENGTH);
-                    drawSegment(pose, vertices, center.subtract(edge), center.add(edge), COLLAR_HALF_WIDTH, true, hovered, light);
+            int last = strand.points().size() - 1;
+            var first = sample(rope, 0, fraction);
+            var end = sample(rope, last, fraction);
+            var startResidual = anchor(plots, strand.start(), first).subtract(first);
+            var endResidual = anchor(plots, strand.end(), end).subtract(end);
+            for (var section : rope.sections) {
+                var from = startResidual.lerp(endResidual, (double)section.first / last);
+                var to = startResidual.lerp(endResidual, (double)section.last / last);
+                // Every corrected point lies between the two snapshots plus a linearly varying anchor residual.
+                var bounds = section.bounds.move(from).minmax(section.bounds.move(to));
+                if (!event.getFrustum().isVisible(bounds)) continue;
+                boolean detailed = hovered || bounds.distanceToSqr(camera) <= 48 * 48;
+                int i = section.first;
+                var a = sample(rope, i, fraction).add(from);
+                while (i < section.last) {
+                    int next = detailed ? i + 1 : rope.coarseEnd[i];
+                    var b = sample(rope, next, fraction).add(startResidual.lerp(endResidual, (double)next / last));
+                    int light = LevelRenderer.getLightColor(level, BlockPos.containing(a.lerp(b, .5)));
+                    drawSegment(pose, vertices, a.subtract(camera), b.subtract(camera), HALF_WIDTH,
+                        i == 0 || next == last, hovered, light);
+                    if (detailed && next < last) {
+                        var following = sample(rope, next + 1, fraction).add(startResidual.lerp(endResidual, (double)(next + 1) / last));
+                        var tangent = b.subtract(a).normalize().add(following.subtract(b).normalize()).normalize();
+                        var center = b.subtract(camera);
+                        var edge = tangent.scale(COLLAR_HALF_LENGTH);
+                        drawSegment(pose, vertices, center.subtract(edge), center.add(edge), COLLAR_HALF_WIDTH, true, hovered, light);
+                    }
+                    i = next;
+                    a = b;
                 }
             }
         }
@@ -117,21 +139,41 @@ public final class TetherRenderer {
             pos.equals(BlockPos.containing(strand.start().local())) || pos.equals(BlockPos.containing(strand.end().local())));
     }
 
-    private static Vec3[] centerline(TetherSync.Strand strand, TetherSync.Strand old, double fraction, SubLevelContainer plots) {
+    private static Geometry prepare(TetherSync.Strand strand, TetherSync.Strand old) {
         var points = strand.points();
-        int last = points.size() - 1;
-        var first = old == null ? points.getFirst() : old.points().getFirst().lerp(points.getFirst(), fraction);
-        var end = old == null ? points.getLast() : old.points().getLast().lerp(points.getLast(), fraction);
-        var startResidual = anchor(plots, strand.start(), first).subtract(first);
-        var endResidual = anchor(plots, strand.end(), end).subtract(end);
-        var result = new Vec3[points.size()];
-        for (int i = 0; i <= last; i++) {
-            var point = old == null ? points.get(i) : old.points().get(i).lerp(points.get(i), fraction);
-            // Move only the residual between the sampled and rendered anchors. The
-            // solver's interior shape still supplies the bend and the slack.
-            result[i] = point.add(startResidual.lerp(endResidual, (double) i / last));
+        if (old != null && old.points().size() != points.size()) old = null;
+        var sections = new ArrayList<Section>();
+        int[] coarseEnd = new int[points.size() - 1];
+        for (int first = 0; first < coarseEnd.length; first += 16) {
+            int last = Math.min(first + 16, coarseEnd.length);
+            var bounds = new AABB(points.get(first), points.get(last));
+            for (int i = first; i <= last; i++) {
+                var point = points.get(i);
+                var previous = old == null ? point : old.points().get(i);
+                bounds = bounds.minmax(new AABB(point, previous));
+            }
+            sections.add(new Section(first, last, bounds.inflate(.25)));
+            for (int i = first; i < last;) {
+                int next = Math.min(i + 4, last);
+                if (!straight(points, i, next) || old != null && !straight(old.points(), i, next)) next = i + 1;
+                coarseEnd[i] = next;
+                i = next;
+            }
         }
-        return result;
+        return new Geometry(strand, old, sections, coarseEnd);
+    }
+
+    private static boolean straight(List<Vec3> points, int first, int last) {
+        for (int i = first + 1; i < last; i++) {
+            var chord = points.get(first).lerp(points.get(last), (double)(i - first) / (last - first));
+            if (points.get(i).distanceToSqr(chord) > .125 * .125) return false;
+        }
+        return true;
+    }
+
+    private static Vec3 sample(Geometry geometry, int index, double fraction) {
+        var current = geometry.strand.points().get(index);
+        return geometry.old == null ? current : geometry.old.points().get(index).lerp(current, fraction);
     }
 
     private static Vec3 anchor(SubLevelContainer plots, TetherSync.Anchor anchor, Vec3 fallback) {

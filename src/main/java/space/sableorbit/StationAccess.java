@@ -156,8 +156,8 @@ final class StationAccess {
             var data = part.getUserDataTag();
             if (data != null) first = older(first, data.getCompound(PREFLIGHT));
             for (var holder : part.getPlot().getLoadedChunks())
-                for (var tile : holder.getChunk().getBlockEntities().values())
-                    if (tile instanceof TileEntityOrbitalStationComputer) first = older(first, tile.getPersistentData().getCompound(PREFLIGHT));
+                for (var tile : ChunkEquipment.of(holder.getChunk()).computers())
+                    if (!tile.isRemoved()) first = older(first, tile.getPersistentData().getCompound(PREFLIGHT));
         }
         return first;
     }
@@ -166,8 +166,8 @@ final class StationAccess {
         var data = part.getUserDataTag();
         if (data != null) data.remove(PREFLIGHT);
         for (var holder : part.getPlot().getLoadedChunks())
-            for (var tile : holder.getChunk().getBlockEntities().values())
-                if (tile instanceof TileEntityOrbitalStationComputer && tile.getPersistentData().contains(PREFLIGHT)) {
+            for (var tile : ChunkEquipment.of(holder.getChunk()).computers())
+                if (!tile.isRemoved() && tile.getPersistentData().contains(PREFLIGHT)) {
                     tile.getPersistentData().remove(PREFLIGHT);
                     tile.setChanged();
                 }

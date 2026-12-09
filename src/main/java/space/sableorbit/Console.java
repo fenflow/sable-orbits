@@ -25,7 +25,7 @@ final class Console extends ConsoleInventory {
     private final ServerSubLevel root;
     private final TileEntityOrbitalStationComputer computer;
     private final Map<Integer,Runnable> buttons = new HashMap<>();
-    private int tab, page;
+    private int page;
     static final int FLIGHT_MESSAGE = 22;
     static final int FUEL_PREVIEW = 23;
     static final int MAP = 6;
@@ -62,14 +62,14 @@ final class Console extends ConsoleInventory {
         buttons.clear();
         var station = Stations.nativeStation(root);
         if (station == null) return;
-        button(0, Items.COMPASS, "Flight · " + station.orbiting.name, () -> { tab = 0; page = 0; });
-        button(1, Items.SPYGLASS, "Stations around " + station.orbiting.name, () -> { tab = 1; page = 0; });
-        button(2, Items.CHAIN, "Connected stations", () -> { tab = 2; page = 0; });
-        button(3, Items.PLAYER_HEAD, "Team", () -> { tab = 3; page = 0; });
+        tabButton(FLIGHT, Items.COMPASS, "Flight · " + station.orbiting.name);
+        tabButton(STATIONS, Items.SPYGLASS, "Stations around " + station.orbiting.name);
+        tabButton(RENDEZVOUS, Items.CHAIN, "Connected stations");
+        tabButton(TEAM, Items.PLAYER_HEAD, "Team");
         if (StationAccess.canManage(Stations.info(root).getCompound(StationAccess.KEY), pilot.getUUID()))
             button(4, Items.TRIPWIRE_HOOK, PinMenu.MANAGE, () -> PinMenu.manage(pilot, computer));
-        if (tab == 3) { team(); return; }
-        if (tab == 0) {
+        if (tab() == TEAM) { team(); return; }
+        if (flightTab()) {
             showFuel(station);
             button(9, Items.PAPER, "Insert navigation disk in the next slot →", () -> {});
             button(19, Items.WRITABLE_BOOK, "Write station disk", this::writeDisk);
@@ -86,6 +86,10 @@ final class Console extends ConsoleInventory {
     }
 
     private record MapAction(String caption, boolean enabled, boolean leave) {}
+
+    private void tabButton(int tab, Item icon, String title) {
+        button(tab, icon, title, () -> { setTab(tab); page = 0; });
+    }
 
     private MapAction actionFor(ServerSubLevel other, Rendezvous.DistanceChecks checks) {
         if (other == root) return new MapAction("Your station", false, false);
@@ -105,7 +109,6 @@ final class Console extends ConsoleInventory {
 
     private void showDirectory(OrbitalStation station) {
         var directory = new CompoundTag();
-        directory.putInt("tab", tab);
         directory.putString("body", station.orbiting.name);
         var known = new TreeMap<UUID, ServerSubLevel>();
         for (var contact : Rendezvous.stations(pilot.getServer())) {
@@ -164,7 +167,7 @@ final class Console extends ConsoleInventory {
     }
 
     void selectStation(ServerPlayer player, UUID id, boolean leave) {
-        if (player.containerMenu != this || !stillValid(player) || (tab != 1 && tab != 2)) return;
+        if (player.containerMenu != this || !stillValid(player) || (tab() != STATIONS && tab() != RENDEZVOUS)) return;
         var other = Rendezvous.stations(player.getServer()).stream().filter(s -> s.getUniqueId().equals(id)).findFirst().orElse(null);
         if (other == null) return;
         var action = actionFor(other, new Rendezvous.DistanceChecks(root.getLevel()));
@@ -217,7 +220,7 @@ final class Console extends ConsoleInventory {
     private void result(boolean ok) {
         if (!ok) {
             var message = Component.literal("Station operation unavailable. Check ownership, orbit, drive and destination.");
-            if (tab == 0) flightMessage = message;
+            if (flightTab()) flightMessage = message;
             pilot.displayClientMessage(message, false);
         }
     }

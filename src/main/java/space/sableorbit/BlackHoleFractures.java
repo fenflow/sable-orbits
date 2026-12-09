@@ -16,9 +16,13 @@ import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -39,10 +43,24 @@ public final class BlackHoleFractures {
     private static final int MAX_FRAGMENT_BLOCKS = 128;
     private static final int MAX_FRAGMENT_REACH = 6;
     private static final int MAX_NEARBY_FRAGMENTS = 24;
-    private static final int MAX_SEARCH_SECTIONS = 32;
+    private static final int SECTION_PROBES = 128;
+    private static final int NONEMPTY_SECTIONS = 8;
     private static final int MAX_CORE_REMOVALS = 1024;
     private static final Comparator<Patch> NEAREST_FIRST = Comparator.comparingDouble(Patch::nearestSquared);
     private static final boolean BRIDGE_LOADED = ModList.get().isLoaded("hbm_sable");
+    private static final Map<EntityBlackHole, ScanProgress> progress = new WeakHashMap<>();
+
+    private static final class ScanProgress {
+        int nextHull;
+        final Map<UUID, Long> core = new HashMap<>();
+        final Map<UUID, Long> tear = new HashMap<>();
+    }
+
+    private static final class SearchBudget {
+        int probes = SECTION_PROBES;
+        int nonempty = NONEMPTY_SECTIONS;
+        boolean available() { return probes > 0 && nonempty > 0; }
+    }
 
     private BlackHoleFractures() {}
 
@@ -87,13 +105,24 @@ public final class BlackHoleFractures {
         for (var part : container.queryIntersecting(new BoundingBox3d(center.subtract(extent), center.add(extent)))) {
             if (part instanceof ServerSubLevel plot && !plot.isRemoved() && !WorkshopOrbit.isPlatform(plot)) nearby.add(plot);
         }
-        if (nearby.isEmpty()) return;
+        if (nearby.isEmpty()) {
+            progress.remove(hole);
+            return;
+        }
 
         var gate = Protection.gate(level, Protection.Source.ofPlayer(hole.protectionOwner()), Protection.Cause.TERRAFORM);
-        var candidates = new ArrayList<Patch>();
+        var cursor = progress.computeIfAbsent(hole, ignored -> new ScanProgress());
+        var present = new HashSet<UUID>();
+        for (var part : nearby) present.add(part.getUniqueId());
+        cursor.core.keySet().retainAll(present);
+        cursor.tear.keySet().retainAll(present);
+        int first = Math.floorMod(cursor.nextHull++, nearby.size());
+        var coreSearch = new SearchBudget();
+        var tearable = new ArrayList<Scan>();
         int coreBudget = MAX_CORE_REMOVALS;
         int fragments = 0;
-        for (var part : nearby) {
+        for (int i = 0; i < nearby.size(); i++) {
+            var part = nearby.get((first + i) % nearby.size());
             var bounds = part.getPlot().getBoundingBox();
             if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0 || bounds.length() <= 0) continue;
             boolean fragment = freshFragment(part);
@@ -106,15 +135,21 @@ public final class BlackHoleFractures {
             var scale = pose.scale();
             if (!scale.isFinite() || scale.x() == 0 || scale.y() == 0 || scale.z() == 0) continue;
             var scan = new Scan(part, pose.transformPositionInverse(center), scale);
-            if (coreBudget > 0 && scan.nearestSquared(bounds) <= core * core)
-                coreBudget -= eraseCore(scan, core, coreBudget, gate);
+            if (coreBudget > 0 && coreSearch.available() && scan.nearestSquared(bounds) <= core * core)
+                coreBudget -= eraseCore(scan, core, coreBudget, gate, coreSearch, cursor.core);
             if (fragment) {
                 fragments++;
             } else if (scan.nearestSquared(bounds) <= reach * reach && activeBody(part) != null) {
-                collectPatches(scan, reach, candidates);
+                tearable.add(scan);
             }
         }
         if (fragments < MAX_NEARBY_FRAGMENTS) {
+            var candidates = new ArrayList<Patch>();
+            var search = new SearchBudget();
+            for (var scan : tearable) {
+                if (!search.available()) break;
+                collectPatches(scan, reach, candidates, search, cursor.tear);
+            }
             var contact = closestCell(candidates, gate, reach);
             if (contact != null)
                 tear(container, contact, center, fragmentBlocks(size, lens, range, Math.sqrt(contact.distanceSquared())), gate);
@@ -163,7 +198,8 @@ public final class BlackHoleFractures {
 
     private record Contact(ServerSubLevel part, BlockPos block, double distanceSquared) {}
 
-    private static void collectPatches(Scan scan, double radius, List<Patch> output) {
+    private static void collectPatches(Scan scan, double radius, List<Patch> output, SearchBudget budget,
+                                       Map<UUID, Long> cursors) {
         var part = scan.part();
         var bounds = part.getPlot().getBoundingBox();
         if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0 || bounds.length() <= 0) return;
@@ -180,30 +216,41 @@ public final class BlackHoleFractures {
         if (minX > maxX || minY > maxY || minZ > maxZ) return;
 
         double limit = radius * radius;
-        for (var holder : part.getPlot().getLoadedChunks()) {
-            var chunk = holder.getChunk();
-            var pos = chunk.getPos();
+        int chunksX = (maxX >> 4) - (minX >> 4) + 1;
+        int chunksZ = (maxZ >> 4) - (minZ >> 4) + 1;
+        int sectionsY = (maxY >> 4) - (minY >> 4) + 1;
+        long total = (long)chunksX * chunksZ * sectionsY;
+        var id = part.getUniqueId();
+        long next = Math.floorMod(cursors.getOrDefault(id, 0L), total);
+        for (long checked = 0; checked < total && budget.available(); checked++) {
+            long index = next;
+            next = (next + 1) % total;
+            budget.probes--;
+            int sectionY = (minY >> 4) + (int)(index % sectionsY);
+            long column = index / sectionsY;
+            var pos = new ChunkPos((minX >> 4) + (int)(column % chunksX), (minZ >> 4) + (int)(column / chunksX));
+            var plot = part.getPlot();
+            var chunk = plot.getChunk(plot.toLocal(pos));
+            if (chunk == null) continue;
             int fromX = Math.max(pos.getMinBlockX(), minX), toX = Math.min(pos.getMaxBlockX(), maxX);
             int fromZ = Math.max(pos.getMinBlockZ(), minZ), toZ = Math.min(pos.getMaxBlockZ(), maxZ);
             if (fromX > toX || fromZ > toZ || scan.nearestSquared(fromX, minY, fromZ, toX, maxY, toZ) > limit) continue;
-            for (int sectionY = minY >> 4; sectionY <= maxY >> 4; sectionY++) {
-                var section = chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY));
-                if (section.hasOnlyAir()) continue;
-                int fromY = Math.max(sectionY << 4, minY), toY = Math.min((sectionY << 4) + 15, maxY);
-                double nearest = scan.nearestSquared(fromX, fromY, fromZ, toX, toY, toZ);
-                if (nearest <= limit)
-                    output.add(new Patch(scan, section, new BlockPos(fromX, fromY, fromZ), new BlockPos(toX, toY, toZ), nearest));
-            }
+            var section = chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY));
+            if (section.hasOnlyAir()) continue;
+            int fromY = Math.max(sectionY << 4, minY), toY = Math.min((sectionY << 4) + 15, maxY);
+            double nearest = scan.nearestSquared(fromX, fromY, fromZ, toX, toY, toZ);
+            if (nearest > limit) continue;
+            budget.nonempty--;
+            output.add(new Patch(scan, section, new BlockPos(fromX, fromY, fromZ), new BlockPos(toX, toY, toZ), nearest));
         }
+        cursors.put(id, next);
     }
 
     private static Contact closestCell(List<Patch> candidates, Protection.Gate gate, double reach) {
         candidates.sort(NEAREST_FIRST);
         Contact closest = null;
         double limit = reach * reach;
-        int count = Math.min(candidates.size(), MAX_SEARCH_SECTIONS);
-        for (int index = 0; index < count; index++) {
-            var patch = candidates.get(index);
+        for (var patch : candidates) {
             if (patch.nearestSquared() > limit) break;
             var scan = patch.scan();
             var part = scan.part();
@@ -217,9 +264,10 @@ public final class BlackHoleFractures {
         return closest;
     }
 
-    private static int eraseCore(Scan scan, double radius, int budget, Protection.Gate gate) {
+    private static int eraseCore(Scan scan, double radius, int budget, Protection.Gate gate,
+                                 SearchBudget search, Map<UUID, Long> cursors) {
         var patches = new ArrayList<Patch>();
-        collectPatches(scan, radius, patches);
+        collectPatches(scan, radius, patches, search, cursors);
         if (patches.isEmpty()) return 0;
         var part = scan.part();
         var level = part.getLevel();

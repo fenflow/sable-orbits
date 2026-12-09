@@ -30,6 +30,7 @@ public final class DockedTravel {
     private static final int RETURN_RETRY = 20;
     private static final Map<ServerSubLevel, Long> restoringUntil = new WeakHashMap<>();
     private static final Map<ServerSubLevel, Long> retryReturnAt = new WeakHashMap<>();
+    private static final Map<ServerSubLevel, LatchGraph> lastLatches = new WeakHashMap<>();
 
     public record Plan(ServerSubLevel leader, List<ServerSubLevel> party, Set<UUID> attached, SolarSystem.Body departure) {}
 
@@ -81,7 +82,7 @@ public final class DockedTravel {
         }
         UUID leader = root.getUniqueId();
         if (!roots.contains(leader) || roots.size() != guests.size() + 1) return null;
-        var attached = connections(plots, roots, leader).latched();
+        var attached = connections(plots, roots, root).latched();
         return attached.size() > 1 ? new Plan(root, List.copyOf(party), attached, station.orbiting) : null;
     }
 
@@ -131,7 +132,7 @@ public final class DockedTravel {
             if (ready) {
                 var roots = new HashSet<UUID>();
                 for (var member : members) if (!returning(member)) roots.add(member.getUniqueId());
-                var connected = leader == null ? new Routes(Set.of(), Set.of()) : connections(plots, roots, leader.getUniqueId());
+                var connected = leader == null ? new Routes(Set.of(), Set.of()) : connections(plots, roots, leader);
                 for (var member : members) {
                     if (member == leader || returning(member)) continue;
                     var id = member.getUniqueId();
@@ -233,6 +234,7 @@ public final class DockedTravel {
 
     private static void clear(ServerSubLevel root) {
         Stations.info(root).remove(KEY);
+        lastLatches.remove(root);
         restoringUntil.remove(root);
         Rendezvous.saveRoot(root);
     }
@@ -246,27 +248,39 @@ public final class DockedTravel {
     }
 
     private record Routes(Set<UUID> latched, Set<UUID> saved) {}
+    private record Edge(UUID a, UUID b) {
+        static Edge between(UUID a, UUID b) { return a.compareTo(b) < 0 ? new Edge(a, b) : new Edge(b, a); }
+    }
+    private record LatchGraph(Map<Edge, Boolean> edges, Routes routes) {}
 
-    private static Routes connections(List<ServerSubLevel> plots, Set<UUID> roots, UUID leader) {
-        var latched = new HashMap<UUID, Set<UUID>>();
-        var saved = new HashMap<UUID, Set<UUID>>();
+    private static Routes connections(List<ServerSubLevel> plots, Set<UUID> roots, ServerSubLevel leader) {
+        var edges = new HashMap<Edge, Boolean>();
         for (var plot : plots) {
             var info = Stations.info(plot);
             if (plot.isRemoved() || !info.hasUUID("root")) continue;
             UUID root = info.getUUID("root");
             if (!roots.contains(root)) continue;
-            for (var actor : plot.getPlot().getBlockEntityActors()) {
+            for (var holder : plot.getPlot().getLoadedChunks()) for (var actor : ChunkEquipment.of(holder.getChunk()).docks()) {
                 var connection = DockLatches.connection(plot, actor);
                 if (connection == null) continue;
                 var peerInfo = Stations.info(connection.peer());
                 if (!peerInfo.hasUUID("root")) continue;
                 var peer = peerInfo.getUUID("root");
                 if (peer.equals(root) || !roots.contains(peer)) continue;
-                link(saved, root, peer);
-                if (connection.latched()) link(latched, root, peer);
+                edges.merge(Edge.between(root, peer), connection.latched(), Boolean::logicalOr);
             }
         }
-        return new Routes(reachable(latched, leader), reachable(saved, leader));
+        var previous = lastLatches.get(leader);
+        if (previous != null && previous.edges().equals(edges)) return previous.routes();
+        var latched = new HashMap<UUID, Set<UUID>>();
+        var saved = new HashMap<UUID, Set<UUID>>();
+        edges.forEach((edge, locked) -> {
+            link(saved, edge.a(), edge.b());
+            if (locked) link(latched, edge.a(), edge.b());
+        });
+        var routes = new Routes(reachable(latched, leader.getUniqueId()), reachable(saved, leader.getUniqueId()));
+        lastLatches.put(leader, new LatchGraph(edges, routes));
+        return routes;
     }
 
     private static void link(Map<UUID, Set<UUID>> graph, UUID a, UUID b) {

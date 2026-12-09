@@ -85,6 +85,7 @@ final class StationWorkshopDatapack {
         if (!Files.isRegularFile(path)) checkAvailable(server, ASSEMBLIES.idToFile(id), id);
         ensurePack(pack);
         writeStructure(path, assembly);
+        StationBuilder.invalidateCatalogs();
     }
 
     static void saveStructure(MinecraftServer server, ResourceLocation id, CompoundTag data, Path legacy)
@@ -112,6 +113,7 @@ final class StationWorkshopDatapack {
         } else {
             writeStructure(path, data);
         }
+        StationBuilder.invalidateCatalogs();
     }
 
     private static void checkAvailable(MinecraftServer server, ResourceLocation file, ResourceLocation id) {

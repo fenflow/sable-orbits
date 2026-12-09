@@ -184,13 +184,14 @@ final class Flight {
         var wireLinks = WIRES ? ShipWires.onboard(origin,members) : java.util.List.<ShipWires.Link>of();
         var originals = new LinkedHashSet<Entity>();
         boolean leaveEffects = OrbitHazards.manages(origin);
-        for (var entity : origin.getAllEntities()) {
+        for (var entity : FlightOccupants.candidates(origin, parts)) {
             if (leaveEffects && OrbitHazards.transientEffect(entity)) continue;
             var deck = Sable.HELPER.getTrackingOrVehicleSubLevel(entity);
             // Adjacent decks can both satisfy the standing tolerance when a dock releases.
             // Keep the other station's tracked crew even if a departing deck is also nearby.
             boolean otherDeck = separating && deck instanceof ServerSubLevel other && !members.contains(other)
                 && Stations.root(other) != null;
+            UUID berth = ((FlightOccupants.Member)entity).sableorbits$berth();
             if (members.contains(Sable.HELPER.getContaining(entity))
                     || members.contains(deck)
                     || standing.contains(entity)
@@ -198,7 +199,7 @@ final class Flight {
                         (p.containerMenu instanceof Console menu && menu.controls(members))
                             || (p.containerMenu instanceof PinMenu pinMenu && parts.stream().anyMatch(part -> pinMenu.controls(p, part)))
                             || onDeck(p,parts,standingTolerance)))
-                    || (entity.getPersistentData().hasUUID("sableorbits_berth") && memberIds.contains(entity.getPersistentData().getUUID("sableorbits_berth")))) {
+                    || berth != null && memberIds.contains(berth)) {
                 var root = entity.getRootVehicle();
                 if (originals.add(root)) root.getIndirectPassengers().forEach(originals::add);
             }

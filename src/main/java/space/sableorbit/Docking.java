@@ -77,6 +77,7 @@ public final class Docking {
         if (!(Sable.HELPER.getContaining(level,dock.getBlockPos()) instanceof ServerSubLevel part)) return;
         var tag = craft.entity().getPersistentData();
         tag.putUUID("sableorbits_berth",part.getUniqueId());
+        FlightOccupants.berth(level, craft.entity(), part.getUniqueId());
         tag.putLong("sableorbits_port", dock.getBlockPos().asLong());
         keepBerthLoaded(dock);
     }
@@ -84,14 +85,18 @@ public final class Docking {
         if (!(craft.level() instanceof ServerLevel level)) return;
         var tag = craft.getPersistentData();
         if (!tag.hasUUID("sableorbits_berth")) return;
-        if (craft.isUndocking()) { tag.remove("sableorbits_berth"); return; }
+        if (craft.isUndocking()) { clearBerth(craft); return; }
         var pos = BlockPos.of(tag.getLong("sableorbits_port"));
         if (!(Sable.HELPER.getContaining(level,pos) instanceof ServerSubLevel part) || !part.getUniqueId().equals(tag.getUUID("sableorbits_berth"))
-                || !(level.getBlockEntity(pos) instanceof TileEntityOrbitalStation dock)) { tag.remove("sableorbits_berth"); return; }
+                || !(level.getBlockEntity(pos) instanceof TileEntityOrbitalStation dock)) { clearBerth(craft); return; }
         if (dock.getDocked() == null) dock.dockRocket(craft);
-        if (dock.getDocked() != craft) { tag.remove("sableorbits_berth"); return; }
+        if (dock.getDocked() != craft) { clearBerth(craft); return; }
         var anchor = part.logicalPose().transformPosition(pos.getCenter().add(0,1-craft.getBbHeight(),0));
         craft.setPos(anchor.x,anchor.y,anchor.z);
+    }
+    public static void clearBerth(Entity craft) {
+        craft.getPersistentData().remove("sableorbits_berth");
+        if (craft.level() instanceof ServerLevel level) FlightOccupants.removeBerth(level, craft);
     }
     public static TileEntityOrbitalStation port(EntityRideableRocket rocket) {
         var tag = rocket.getPersistentData();

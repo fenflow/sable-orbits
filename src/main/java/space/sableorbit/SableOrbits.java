@@ -25,6 +25,7 @@ public class SableOrbits {
         Attitude.register(bus);
         GravityFrame.register(bus);
         LegacyCrew.register();
+        FlightOccupants.register();
         OrbitHazards.register();
         LaunchMotion.TYPES.register(bus);
         bus.addListener(FlightVelocity::register);

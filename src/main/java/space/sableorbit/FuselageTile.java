@@ -43,10 +43,9 @@ import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
+import java.util.WeakHashMap;
 import java.util.stream.Stream;
 
 class FuselageTile extends TileEntityInventoryBase
@@ -70,10 +69,9 @@ class FuselageTile extends TileEntityInventoryBase
             this(cell, face, cell.relative(face), face.getOpposite());
         }
     }
-    record AdjacentTank(FuselageTile section, Direction face) {
-        FuselageTile tank() { return section.endTank(face); }
+    record AdjacentTank(FuselageTile section, Port port) {
+        FuselageTile tank() { return section.endTank(port.targetFace()); }
     }
-    private record FuelRelay(FuselageTile tank, FuselageTile firstHop) {}
 
     private RocketPart part;
     private BlockPos offset = BlockPos.ZERO;
@@ -82,6 +80,8 @@ class FuselageTile extends TileEntityInventoryBase
     private List<Port> ports = List.of();
     private Mode mode = Mode.INPUT;
     private boolean refreshOnTick;
+    private FuselageRemainderRoute[] remainderRoutes;
+    private WeakHashMap<FuselageRemainderRoute.Proof, Boolean> routeObservers;
 
     FuselageInventoryPort inventoryPort() {
         Direction front = getBlockState().getValue(FuselageBlock.FACING);
@@ -126,6 +126,8 @@ class FuselageTile extends TileEntityInventoryBase
     }
 
     private void setPart(RocketPart part, BlockPos toCore) {
+        invalidateRoutes();
+        remainderRoutes = null;
         this.part = part;
         offset = toCore;
         tanks = isMaster() ? createTanks(part) : NO_TANKS;
@@ -176,7 +178,7 @@ class FuselageTile extends TileEntityInventoryBase
             || side == front && depth == Math.max(1, (int) Math.ceil(part.height())) - 1;
     }
 
-    private FuselageTile endTank(Direction side) { return isEnd(side) ? master() : null; }
+    FuselageTile endTank(Direction side) { return isEnd(side) ? master() : null; }
 
     @Override public boolean canConnect(FluidType fluid, ForgeDirection side) {
         var root = side == null ? null : endTank(side.toDirection());
@@ -373,6 +375,7 @@ class FuselageTile extends TileEntityInventoryBase
             if (canReceive() && tank.getFill() < tank.getMaxFill()) pullFluid(server, tank);
             if (canExport() && tank.getFill() > 0) pushFluid(server, tank);
         }
+        discardInactiveRoutes(server.getGameTime());
     }
 
     private void pullFluid(ServerLevel server, FluidTankNTM tank) {
@@ -446,7 +449,7 @@ class FuselageTile extends TileEntityInventoryBase
             var neighbor = server.getBlockEntity(target);
             if (neighbor instanceof FuselageTile piece) {
                 if (adjacentTanks.isEmpty()) adjacentTanks = new ArrayList<>();
-                adjacentTanks.add(new AdjacentTank(piece, port.targetFace()));
+                adjacentTanks.add(new AdjacentTank(piece, port));
                 continue;
             }
             if (neighbor instanceof IFluidPipeMK2) continue;
@@ -494,46 +497,48 @@ class FuselageTile extends TileEntityInventoryBase
     }
 
     FuselageTile remainderDestination(ServerLevel server, FluidTankNTM sourceTank, List<AdjacentTank> adjacentTanks) {
-        // A sub-unit balance stays at rest unless a consumer can take the remaining fuel.
-        if (Math.floorMod(server.getGameTime() + worldPosition.asLong(), 10) != 0) return null;
-        FluidType fluid = sourceTank == null ? null : sourceTank.getFluid();
-        int pressure = sourceTank == null ? 0 : sourceTank.getPressure();
-        var visited = new HashSet<FuselageTile>();
-        var queue = new ArrayDeque<FuelRelay>();
-        visited.add(this);
-        for (var adjacent : adjacentTanks) {
-            var next = adjacent.tank();
-            if (next != null && next.canReceive() && next.canExport() && next.hasRemainderSpace(fluid, pressure, true)
-                    && visited.add(next)) queue.addLast(new FuelRelay(next, next));
-        }
-        while (!queue.isEmpty()) {
-            var relay = queue.removeFirst();
-            for (Port port : relay.tank().ports) {
-                var target = port.target();
-                if (!server.hasChunkAt(target)) continue;
-                var neighbor = server.getBlockEntity(target);
-                var side = port.targetFace();
-                if (neighbor instanceof FuselageTile section) {
-                    var next = section.endTank(side);
-                    if (next == null || !next.canReceive() || visited.contains(next)) continue;
-                    if (!next.canExport()) {
-                        if (next.hasRemainderSpace(fluid, pressure, false)) return relay.firstHop();
-                        continue;
-                    }
-                    if (!next.hasRemainderSpace(fluid, pressure, true)) continue;
-                    visited.add(next);
-                    queue.addLast(new FuelRelay(next, relay.firstHop()));
-                } else if (!(neighbor instanceof IFluidPipeMK2)
-                        && (neighbor != null || !server.isEmptyBlock(target))
-                        && consumesRemainder(server, target, side, neighbor, fluid, pressure)) {
-                    return relay.firstHop();
-                }
-            }
-        }
-        return null;
+        if (remainderRoutes == null) remainderRoutes = new FuselageRemainderRoute[Math.max(1, tanks.length)];
+        int index = sourceTank == null || sourceTank == tanks[0] ? 0 : 1;
+        if (remainderRoutes[index] == null) remainderRoutes[index] = new FuselageRemainderRoute();
+        return remainderRoutes[index].advance(server, this, sourceTank == null ? null : sourceTank.getFluid(),
+            sourceTank == null ? 0 : sourceTank.getPressure(), adjacentTanks);
     }
 
-    private boolean hasRemainderSpace(FluidType fluid, int pressure, boolean empty) {
+    void discardInactiveRoutes(long tick) {
+        if (remainderRoutes == null) return;
+        for (int i = 0; i < remainderRoutes.length; i++)
+            if (remainderRoutes[i] != null && remainderRoutes[i].lastUsed != tick) remainderRoutes[i] = null;
+    }
+
+    void observeRoute(FuselageRemainderRoute.Proof proof) {
+        if (routeObservers == null) routeObservers = new WeakHashMap<>();
+        routeObservers.put(proof, Boolean.TRUE);
+    }
+
+    private void invalidateRoutes() {
+        if (routeObservers != null) {
+            routeObservers.keySet().forEach(proof -> proof.valid = false);
+            routeObservers = null;
+        }
+    }
+
+    @Override public void setChanged() {
+        invalidateRoutes();
+        super.setChanged();
+    }
+
+    @Override public void setRemoved() {
+        invalidateRoutes();
+        remainderRoutes = null;
+        super.setRemoved();
+    }
+
+    @Override public void setBlockState(BlockState state) {
+        if (state != getBlockState()) invalidateRoutes();
+        super.setBlockState(state);
+    }
+
+    boolean hasRemainderSpace(FluidType fluid, int pressure, boolean empty) {
         if (fluid == null) {
             return this instanceof SolidFuselageTile magazine && magazine.charge() < magazine.capacity()
                 && (!empty || magazine.charge() == 0);
@@ -543,7 +548,7 @@ class FuselageTile extends TileEntityInventoryBase
             && (!empty || tank.getFill() == 0);
     }
 
-    private static boolean consumesRemainder(ServerLevel server, BlockPos pos, Direction side,
+    static boolean consumesRemainder(ServerLevel server, BlockPos pos, Direction side,
                                              BlockEntity neighbor, FluidType fluid, int pressure) {
         if (fluid == null) {
             var engine = neighbor instanceof EngineTile section ? section.solidInlet(side) : null;
@@ -594,6 +599,7 @@ class FuselageTile extends TileEntityInventoryBase
 
     void cycleMode() {
         mode = Mode.VALUES[(mode.ordinal() + 1) % Mode.VALUES.length];
+        if (level instanceof ServerLevel server) FuselageRemainderRoute.modeChanged(server);
         refreshFluidPorts();
         setChanged();
     }

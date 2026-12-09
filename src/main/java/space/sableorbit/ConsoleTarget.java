@@ -19,7 +19,8 @@ record ConsoleTarget(int menu, UUID station, boolean leave) implements CustomPac
     static void send(int menu, UUID id, boolean leave) { PacketDistributor.sendToServer(new ConsoleTarget(menu, id, leave)); }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("3").playToServer(TYPE, CODEC, (value, ctx) -> {
+        // This menu revision synchronizes the selected tab in a vanilla data slot.
+        event.registrar("4").playToServer(TYPE, CODEC, (value, ctx) -> {
             if (ctx.player() instanceof ServerPlayer player && player.containerMenu instanceof Console console
                     && console.containerId == value.menu) console.selectStation(player, value.station, value.leave);
         });

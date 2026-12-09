@@ -56,7 +56,7 @@ public final class Berth {
         data.remove("sableorbits_dock");
         data.remove("sableorbits_gap");
         data.remove("sableorbits_port");
-        data.remove("sableorbits_berth");
+        Docking.clearBerth(rocket);
         data.remove("sableorbits_departure");
         rocket.getEntityData().set(PORT, BlockPos.ZERO);
         rocket.getEntityData().set(GAP, 0f);

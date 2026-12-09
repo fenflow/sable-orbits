@@ -3,7 +3,6 @@ package space.sableorbit;
 import com.hbm.tileentity.network.TileEntityPylonBase;
 import com.ntmspace.orbit.Propulsion;
 import com.ntmspace.tileentity.station.TileEntityOrbitalStation;
-import com.ntmspace.tileentity.station.TileEntityOrbitalStationComputer;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
@@ -41,14 +40,13 @@ final class FlightTopology {
         var pylons = new ArrayList<TileEntityPylonBase>();
         boolean computer = false;
         for (var holder : part.getPlot().getLoadedChunks()) {
-            for (var tile : holder.getChunk().getBlockEntities().values()) {
-                if (tile.isRemoved()) continue;
-                if (tile instanceof TileEntityOrbitalStation port) ports.add(port);
-                if (tile instanceof Propulsion engine && (!(engine instanceof EngineTile missile)
-                        || missile.isMaster() && missile.engine() != null && missile.getThrust() > 0)) engines.add(engine);
-                if (tile instanceof TileEntityPylonBase pylon) pylons.add(pylon);
-                if (tile instanceof TileEntityOrbitalStationComputer) computer = true;
-            }
+            var indexed = ChunkEquipment.of(holder.getChunk());
+            for (var port : indexed.ports()) if (!port.isRemoved()) ports.add(port);
+            for (var engine : indexed.engines()) if (!engine.getBlockEntity().isRemoved()
+                    && (!(engine instanceof EngineTile missile) || missile.isMaster() && missile.engine() != null
+                        && missile.getThrust() > 0)) engines.add(engine);
+            for (var pylon : indexed.pylons()) if (!pylon.isRemoved()) pylons.add(pylon);
+            if (!computer) for (var tile : indexed.computers()) if (!tile.isRemoved()) { computer = true; break; }
         }
         return new Equipment(ports, engines, pylons, computer);
     }

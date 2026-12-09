@@ -10,16 +10,18 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 class ConsoleInventory extends AbstractContainerMenu {
+    static final int FLIGHT = 0, STATIONS = 1, RENDEZVOUS = 2, TEAM = 3;
     static final int DRIVE = 10;
     static final int PANEL_SLOTS = 54;
     private static final int HOTBAR = PANEL_SLOTS + 27;
     private static final ResourceLocation BLANK_DRIVE = ResourceLocation.fromNamespaceAndPath("ntmspace", "hard_drive");
     private final SimpleContainer panel = new SimpleContainer(PANEL_SLOTS);
+    private final DataSlot activeTab = DataSlot.standalone();
 
     ConsoleInventory(int id, Inventory inventory) {
         this(id, inventory, new SimpleContainer(1));
@@ -27,6 +29,7 @@ class ConsoleInventory extends AbstractContainerMenu {
 
     ConsoleInventory(int id, Inventory inventory, Container computer) {
         super(ConsoleMenus.TYPE.get(), id);
+        addDataSlot(activeTab);
         for (int index = 0; index < PANEL_SLOTS; index++) {
             if (index == DRIVE) {
                 addSlot(new Slot(computer, 0, 26, 36) {
@@ -51,7 +54,9 @@ class ConsoleInventory extends AbstractContainerMenu {
     }
 
     SimpleContainer getContainer() { return panel; }
-    boolean flightTab() { return panel.getItem(19).is(Items.WRITABLE_BOOK); }
+    int tab() { return activeTab.get(); }
+    void setTab(int tab) { activeTab.set(tab); }
+    boolean flightTab() { return tab() == FLIGHT; }
     @Override public boolean stillValid(Player player) { return true; }
 
     @Override public void clicked(int index, int button, ClickType click, Player player) {

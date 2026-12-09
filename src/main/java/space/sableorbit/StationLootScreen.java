@@ -289,6 +289,15 @@ final class StationLootScreen extends Screen {
         init();
     }
 
+    @Override public void onClose() {
+        if (minecraft.getConnection() != null) {
+            var request = new CompoundTag();
+            request.putString("LootOp", "close");
+            PacketDistributor.sendToServer(new StationBuilder.Save(token, request));
+        }
+        super.onClose();
+    }
+
     private void request(String operation) {
         if (minecraft.level == null) return;
         var request = new CompoundTag();

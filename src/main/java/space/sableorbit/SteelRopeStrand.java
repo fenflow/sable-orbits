@@ -9,6 +9,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunkMap;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
@@ -66,8 +67,7 @@ final class SteelRopeStrand extends RopePhysicsObject {
         refreshDamping(system);
     }
 
-    void samplePose(SubLevelPhysicsSystem system) {
-        updatePose();
+    void maintainAttachments(SubLevelPhysicsSystem system) {
         var worldStart = start.world();
         var worldEnd = end.world();
         if (worldStart.distanceToSqr(lastWorldStart) > 1e-5 || worldEnd.distanceToSqr(lastWorldEnd) > 1e-5) {
@@ -77,6 +77,13 @@ final class SteelRopeStrand extends RopePhysicsObject {
             lastWorldEnd = worldEnd;
         }
         if (system != null) refreshDamping(system);
+    }
+
+    AABB visibilityBounds(double length) {
+        // Enclose the chord and slack on either side, including stretched or repositioned endpoints.
+        var a = start.world();
+        var b = end.world();
+        return new AABB(a, b).inflate(Math.max(length, a.distanceTo(b)) + 1);
     }
 
     private void refreshDamping(SubLevelPhysicsSystem system) {
@@ -89,6 +96,7 @@ final class SteelRopeStrand extends RopePhysicsObject {
     }
 
     double wind(double movement, double maxRange, double maxStretch) {
+        updatePose();
         var points = getPoints();
         double actual = 0;
         for (int i = 1; i < points.size(); i++) actual += points.get(i).distance(points.get(i - 1));

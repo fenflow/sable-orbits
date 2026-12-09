@@ -141,7 +141,7 @@ abstract class RocketMixin {
                 || !rocket.getRocket().hasSufficientFuel(station.orbiting,target.body(),true,target.inOrbit())) return;
         var pos=BlockPos.of(tag.getLong("sableorbits_port"));
         if (level.getBlockEntity(pos) instanceof TileEntityOrbitalStation dock && dock.getDocked()==rocket) dock.undockRocket();
-        tag.remove("sableorbits_berth");
+        Docking.clearBerth(rocket);
         tag.remove("hbm_sable_ship_port");
         tag.putDouble("sableorbits_departure",rocket.getY()-8);
         rocket.setState(EntityRideableRocket.RocketState.UNDOCKING);

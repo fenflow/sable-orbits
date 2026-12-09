@@ -56,6 +56,7 @@ final class StationStructures implements ResourceManagerReloadListener {
         }
         missing.clear();
         assemblies.clear();
+        StationBuilder.invalidateCatalogs();
     }
 
     static Optional<ResourceLocation> pickFalling(ServerLevel level, String body) {

@@ -479,6 +479,7 @@ public final class StationWorkshop {
             .resolve(player.getUUID().toString()).resolve("sableorbits-stations").toAbsolutePath().normalize();
         var poolFile = project.resolve("data/sableorbits/station_events/pools.json");
         try {
+            WorkshopExport.recover(project);
             JsonElement previous = Files.isRegularFile(poolFile) ? JsonParser.parseString(Files.readString(poolFile)) : null;
             var pool = StationStructures.exportPool(previous,
                 templateId -> Files.isRegularFile(StationWorkshopDatapack.structurePath(project, templateId)),
@@ -495,15 +496,17 @@ public final class StationWorkshop {
                 return message(player, "Export preview for " + body + " (" + field + ") " + entry.get(field)
                     + ". Authored loot tables to include " + lootDrafts.keySet() + ".");
             }
-            if (assembly != null) {
-                StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.assemblyPath(project, id), assembly.save());
-            } else StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.structurePath(project, id), draft.data());
-            for (var entry : lootDrafts.entrySet()) {
-                StationWorkshopDatapack.writeJson(StationWorkshopDatapack.lootPath(project, entry.getKey()), entry.getValue());
-            }
-            StationWorkshopDatapack.writeJson(project.resolve("pack.mcmeta"),
-                StationWorkshopDatapack.metadata("Sable Orbits station workshop exports"));
-            StationWorkshopDatapack.writeJson(poolFile, pool);
+            WorkshopExport.publish(project, staged -> {
+                if (assembly != null) {
+                    StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.assemblyPath(staged, id), assembly.save());
+                } else StationWorkshopDatapack.writeStructure(StationWorkshopDatapack.structurePath(staged, id), draft.data());
+                for (var entry : lootDrafts.entrySet()) {
+                    StationWorkshopDatapack.writeJson(StationWorkshopDatapack.lootPath(staged, entry.getKey()), entry.getValue());
+                }
+                StationWorkshopDatapack.writeJson(staged.resolve("pack.mcmeta"),
+                    StationWorkshopDatapack.metadata("Sable Orbits station workshop exports"));
+                StationWorkshopDatapack.writeJson(staged.resolve(project.relativize(poolFile)), pool);
+            });
             return message(player, "Exported " + id + " to " + project + ". Install that folder as a datapack.");
         } catch (IOException | RuntimeException error) {
             LogUtils.getLogger().warn("Could not export workshop structure {}", id, error);

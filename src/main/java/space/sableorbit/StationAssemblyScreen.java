@@ -21,6 +21,7 @@ final class StationAssemblyScreen extends Screen {
     private static final int PANEL_HEIGHT = 211;
     private static final int SUBTITLE_COLOR = 0xFFC9DCE2;
     private static String lastId = "workshop:assembly";
+    private static CompoundTag catalog = new CompoundTag();
 
     private final StationBuilder.Open packet;
     private final List<StationBuilderScreen.Choice> drafts;
@@ -56,6 +57,18 @@ final class StationAssemblyScreen extends Screen {
     }
 
     static Screen create(StationBuilder.Open packet) {
+        var data = packet.data();
+        if (data.hasUUID("CatalogRevision")) {
+            if (data.contains("Assemblies") && data.contains("Templates")) {
+                catalog = new CompoundTag();
+                catalog.putUUID("CatalogRevision", data.getUUID("CatalogRevision"));
+                catalog.put("Assemblies", data.getList("Assemblies", Tag.TAG_STRING));
+                catalog.put("Templates", data.getList("Templates", Tag.TAG_STRING));
+            } else if (catalog.hasUUID("CatalogRevision") && catalog.getUUID("CatalogRevision").equals(data.getUUID("CatalogRevision"))) {
+                data.put("Assemblies", catalog.getList("Assemblies", Tag.TAG_STRING));
+                data.put("Templates", catalog.getList("Templates", Tag.TAG_STRING));
+            }
+        }
         var assembly = new StationAssemblyScreen(packet);
         var name = identifier(packet.data().getString("ConfirmOverwrite"));
         if (name != null) {
@@ -182,6 +195,8 @@ final class StationAssemblyScreen extends Screen {
 
     private void send(String operation, UUID part, CompoundTag request) {
         request.putString("AssemblyOp", operation);
+        if (packet.data().hasUUID("CatalogRevision") && packet.data().contains("Assemblies"))
+            request.putUUID("CatalogRevision", packet.data().getUUID("CatalogRevision"));
         if (!request.contains("DraftId", Tag.TAG_STRING)) {
             var current = identifier(lastId);
             if (current != null) request.putString("DraftId", current.toString());

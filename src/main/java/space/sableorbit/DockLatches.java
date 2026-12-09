@@ -21,7 +21,7 @@ final class DockLatches {
         var pending = new ArrayDeque<>(parts);
         while (!pending.isEmpty()) {
             var plot = pending.removeFirst();
-            for (var actor : plot.getPlot().getBlockEntityActors()) {
+            for (var holder : plot.getPlot().getLoadedChunks()) for (var actor : ChunkEquipment.of(holder.getChunk()).docks()) {
                 var connection = connection(plot, actor);
                 if (connection == null || !connection.latched() || !checked.add(connection.peer())) continue;
                 var peer = Stations.info(connection.peer());

@@ -27,13 +27,18 @@ import dev.ryanhcode.sable.Sable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.regex.Pattern;
+import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -48,6 +53,11 @@ final class OrbitHazards {
     private static final String TEMPORARY_GENERATION = "sableorbits_wreck_generation";
     private static final Pattern REGION = Pattern.compile("r\\.-?\\d+\\.-?\\d+\\.mca");
     private static final Map<ServerLevel, Boolean> vacancy = new WeakHashMap<>();
+    private static final Map<ServerLevel, CleanupRetry> retries = new WeakHashMap<>();
+    private record CleanupRetry(long after, UUID epoch, UUID generation) {}
+    private static final Set<Path> sweeping = new HashSet<>();
+    private static final Set<Path> resweep = new HashSet<>();
+    private static final String RETIRED = ".sableorbits-radiation-";
 
     static void register() {
         NeoForge.EVENT_BUS.addListener(OrbitHazards::join);
@@ -109,7 +119,15 @@ final class OrbitHazards {
         if (!manages(level)) return;
         boolean empty = level.players().isEmpty();
         var previous = vacancy.get(level);
-        if (previous != null && previous == empty) return;
+        if (previous != null && previous == empty) {
+            var retry = retries.get(level);
+            if (retry != null && empty && level.getGameTime() >= retry.after()) {
+                if (Objects.equals(retry.epoch(), epoch(level)) && Objects.equals(retry.generation(), generation(level)))
+                    clearContamination(level);
+                else retries.remove(level);
+            }
+            return;
+        }
         if (empty) clear(level);
         else {
             vacancy.put(level, false);
@@ -155,12 +173,69 @@ final class OrbitHazards {
             }
             RadiationSystemNT.clearWorld(level);
             RadiationSystemNT.closeWorld(level);
-            clearRadiationFiles(dimension.resolve("hbm_radiation"));
+            retireRadiation(dimension);
+            retries.remove(level);
             return true;
         } catch (IOException | UncheckedIOException error) {
+            // A busy level may have new radiation by the time a locked directory becomes writable.
+            // Its next normal reset can try again. Retired copies cannot be reused on failure.
+            retries.put(level, new CleanupRetry(level.getGameTime() + 100, epoch(level), generation(level)));
             Sable.LOGGER.error("Could not clear saved radiation in {}", level.dimension().location(), error);
             return false;
         }
+    }
+
+    static void retireRadiation(Path dimension) throws IOException {
+        var storage = dimension.resolve("hbm_radiation");
+        if (!Files.notExists(storage, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isDirectory(storage, LinkOption.NOFOLLOW_LINKS) || !storage.toRealPath().equals(storage))
+                throw new IOException("Unexpected radiation storage path " + storage);
+            // A same-filesystem rename separates every old region from newly opened sidecars.
+            Files.move(storage, dimension.resolve(RETIRED + UUID.randomUUID()));
+        }
+        // A previous server may have stopped after the rename. Only detached generations are swept.
+        synchronized (sweeping) {
+            if (!sweeping.add(dimension)) {
+                resweep.add(dimension);
+                return;
+            }
+        }
+        Util.ioPool().execute(() -> sweep(dimension));
+    }
+
+    private static void sweep(Path dimension) {
+        boolean again;
+        do {
+            try {
+                if (Files.isDirectory(dimension, LinkOption.NOFOLLOW_LINKS) && dimension.toRealPath().equals(dimension)) {
+                    try (var generations = Files.newDirectoryStream(dimension, RETIRED + "*")) {
+                        for (var generation : generations) {
+                            if (!Files.isDirectory(generation, LinkOption.NOFOLLOW_LINKS)) continue;
+                            String suffix = generation.getFileName().toString().substring(RETIRED.length());
+                            if (suffix.length() != 36) continue;
+                            try {
+                                if (!UUID.fromString(suffix).toString().equals(suffix)) continue;
+                            } catch (IllegalArgumentException invalid) { continue; }
+                            try {
+                                clearRadiationFiles(generation);
+                                Files.deleteIfExists(generation);
+                            } catch (DirectoryNotEmptyException keepOtherFiles) {
+                                // Preserve unrecognized files in their detached generation.
+                            } catch (IOException error) {
+                                Sable.LOGGER.warn("Could not reclaim retired radiation directory {}", generation, error);
+                            }
+                        }
+                    }
+                }
+            } catch (IOException | UncheckedIOException error) {
+                Sable.LOGGER.warn("Could not reclaim retired radiation in {}", dimension, error);
+            } finally {
+                synchronized (sweeping) {
+                    again = resweep.remove(dimension);
+                    if (!again) sweeping.remove(dimension);
+                }
+            }
+        } while (again);
     }
 
     private static void clearRadiationFiles(Path storage) throws IOException {
@@ -177,6 +252,11 @@ final class OrbitHazards {
         var epochs = OrbitSpaces.data(level.getServer()).hazardEpochs;
         var path = level.dimension().location().getPath();
         return epochs.hasUUID(path) ? epochs.getUUID(path) : null;
+    }
+
+    private static UUID generation(ServerLevel level) {
+        var data = OrbitSpaces.data(level.getServer()).derelictOrbits.getCompound(level.dimension().location().getPath());
+        return data.hasUUID("id") ? data.getUUID("id") : null;
     }
 
     private static UUID advanceEpoch(ServerLevel level) {

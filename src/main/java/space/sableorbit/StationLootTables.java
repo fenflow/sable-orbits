@@ -9,6 +9,7 @@ import com.mojang.serialization.JsonOps;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -65,6 +66,20 @@ final class StationLootTables {
                 case THUNDERING -> this == THUNDER_DAY || this == THUNDER_NIGHT;
                 case DRY -> this == CLEAR_DAY || this == CLEAR_NIGHT;
             };
+        }
+
+        Set<Condition> snapshot(ServerLevel level) {
+            var active = EnumSet.of(Condition.ALWAYS);
+            if (this == CURRENT) {
+                // These are the same inputs used by vanilla time_check and weather_check.
+                long time = level.getDayTime() % 24000;
+                if (time >= 0) active.add(time < 12000 ? Condition.DAY : Condition.NIGHT);
+                active.add(level.isRaining() ? Condition.RAINING : Condition.DRY);
+                if (level.isThundering()) active.add(Condition.THUNDERING);
+            } else {
+                for (var condition : Condition.values()) if (matches(condition)) active.add(condition);
+            }
+            return active;
         }
     }
 
@@ -171,7 +186,7 @@ final class StationLootTables {
         var errors = validate(draft);
         if (!errors.isEmpty()) return errors;
         try {
-            var compiled = compile(level, id, draft, Scenario.CURRENT);
+            var compiled = compile(level, id, draft, null);
             var encoded = draft.write(level.registryAccess());
             StationWorkshopDatapack.saveLoot(level.getServer(), id, compiled.json);
             var storage = storage(level);
@@ -226,7 +241,7 @@ final class StationLootTables {
         try {
             var errors = validate(draft);
             if (!errors.isEmpty()) throw new IllegalArgumentException(String.join(" ", errors));
-            compiled = compile(level, id, draft, Scenario.CURRENT);
+            compiled = compile(level, id, draft, null);
             data.compiled.put(id, compiled);
             return compiled;
         } catch (IllegalArgumentException invalid) {
@@ -271,14 +286,14 @@ final class StationLootTables {
         return List.copyOf(errors);
     }
 
-    private static Compiled compile(ServerLevel level, ResourceLocation id, Draft draft, Scenario scenario) {
+    private static Compiled compile(ServerLevel level, ResourceLocation id, Draft draft, Set<Condition> sampleConditions) {
         var ops = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
         var json = new JsonObject();
         json.addProperty("type", "minecraft:chest");
         var pools = new JsonArray();
         for (var pool : draft.pools) {
-            if (pool.mode == Mode.WEIGHTED) pools.add(poolJson(ops, pool, pool.entries, scenario));
-            else for (var entry : pool.entries) pools.add(poolJson(ops, pool, List.of(entry), scenario));
+            if (pool.mode == Mode.WEIGHTED) pools.add(poolJson(ops, pool, pool.entries, sampleConditions));
+            else for (var entry : pool.entries) pools.add(poolJson(ops, pool, List.of(entry), sampleConditions));
         }
         json.add("pools", pools);
         var table = LootTable.DIRECT_CODEC.parse(ops, json).getOrThrow(IllegalArgumentException::new);
@@ -289,7 +304,8 @@ final class StationLootTables {
         return new Compiled(json, table);
     }
 
-    private static JsonObject poolJson(RegistryOps<JsonElement> ops, Pool pool, List<Entry> poolEntries, Scenario scenario) {
+    private static JsonObject poolJson(RegistryOps<JsonElement> ops, Pool pool, List<Entry> poolEntries,
+                                       Set<Condition> sampleConditions) {
         var object = new JsonObject();
         object.add("rolls", amount(pool.minRolls, pool.maxRolls));
         var entries = new JsonArray();
@@ -299,7 +315,7 @@ final class StationLootTables {
             item.addProperty("name", BuiltInRegistries.ITEM.getKey(entry.stack.getItem()).toString());
             if (pool.mode == Mode.WEIGHTED) item.addProperty("weight", entry.weight);
             var conditions = new JsonArray();
-            addCondition(conditions, entry.condition, scenario);
+            addCondition(conditions, entry.condition, sampleConditions);
             if (entry.chance < 100) conditions.add(chance(entry.chance / 100));
             if (!conditions.isEmpty()) item.add("conditions", conditions);
             var functions = new JsonArray();
@@ -321,7 +337,7 @@ final class StationLootTables {
         }
         object.add("entries", entries);
         var conditions = new JsonArray();
-        addCondition(conditions, pool.condition, scenario);
+        addCondition(conditions, pool.condition, sampleConditions);
         if (!conditions.isEmpty()) object.add("conditions", conditions);
         return object;
     }
@@ -342,10 +358,10 @@ final class StationLootTables {
         return chance;
     }
 
-    private static void addCondition(JsonArray conditions, Condition condition, Scenario scenario) {
+    private static void addCondition(JsonArray conditions, Condition condition, Set<Condition> sampleConditions) {
         if (condition == Condition.ALWAYS) return;
-        if (scenario != Scenario.CURRENT) {
-            if (!scenario.matches(condition)) conditions.add(chance(0));
+        if (sampleConditions != null) {
+            if (!sampleConditions.contains(condition)) conditions.add(chance(0));
             return;
         }
         var object = new JsonObject();
@@ -364,53 +380,60 @@ final class StationLootTables {
         conditions.add(object);
     }
 
-    static Sample sample(ServerLevel level, Draft draft, ServerPlayer player, int trials) {
-        return sample(level, null, draft, player, trials, Scenario.CURRENT);
-    }
-
-    static Sample sample(ServerLevel level, ResourceLocation id, ServerPlayer player, int trials) {
-        if (id == null) return new Sample(List.of("Enter a loot table ID."), List.of(), 0, 0);
-        var draft = get(level, id);
-        if (draft != null) return sample(level, id, draft, player, trials, Scenario.CURRENT);
-        var table = resolve(level, id, false);
-        if (table == LootTable.EMPTY) return new Sample(List.of("No loot table named " + id + "."), List.of(), 0, 0);
-        if (!LootContextParamSets.CHEST.getAllowed().containsAll(table.getParamSet().getRequired())) {
-            return new Sample(List.of("This table needs a loot context other than opening a container."), List.of(), 0, 0);
-        }
-        return rollSample(level, table, player, trials, new LinkedHashMap<>());
-    }
-
-    static Sample sample(ServerLevel level, ResourceLocation id, Draft draft, ServerPlayer player, int trials, Scenario scenario) {
-        if (draft == null) {
-            draft = get(level, id);
-            if (draft == null) {
-                if (scenario == Scenario.CURRENT) return sample(level, id, player, trials);
-                return new Sample(List.of("Simulated conditions are available for workshop loot tables."), List.of(), 0, 0);
-            }
-        }
-        var errors = validate(draft);
-        if (!errors.isEmpty()) return new Sample(errors, List.of(), 0, 0);
+    static Sampling beginSample(ServerLevel level, ResourceLocation id, Draft draft, ServerPlayer player, int trials, Scenario scenario) {
+        if (draft == null && id != null) draft = get(level, id);
         LootTable table;
-        try {
-            table = compile(level, id == null ? SAMPLE_ID : id, draft, scenario).table;
-        } catch (IllegalArgumentException invalid) {
-            return new Sample(List.of("This loot table could not be rolled. " + invalid.getMessage()), List.of(), 0, 0);
-        }
         var counts = new LinkedHashMap<StackKey, SampleCount>();
-        for (var pool : draft.pools) for (var entry : pool.entries) counts.putIfAbsent(new StackKey(entry.stack), new SampleCount());
-        return rollSample(level, table, player, trials, counts);
-    }
-
-    private static Sample rollSample(ServerLevel level, LootTable table, ServerPlayer player, int trials,
-                                     Map<StackKey, SampleCount> counts) {
+        if (draft == null) {
+            if (scenario != Scenario.CURRENT) return new Sampling(List.of("Simulated conditions are available for workshop loot tables."));
+            if (id == null) return new Sampling(List.of("Enter a loot table ID."));
+            table = resolve(level, id, false);
+            if (table == LootTable.EMPTY) return new Sampling(List.of("No loot table named " + id + "."));
+            if (!LootContextParamSets.CHEST.getAllowed().containsAll(table.getParamSet().getRequired())) {
+                return new Sampling(List.of("This table needs a loot context other than opening a container."));
+            }
+        } else {
+            var errors = validate(draft);
+            if (!errors.isEmpty()) return new Sampling(errors);
+            try {
+                table = compile(level, id == null ? SAMPLE_ID : id, draft, scenario.snapshot(level)).table;
+            } catch (IllegalArgumentException invalid) {
+                return new Sampling(List.of("This loot table could not be rolled. " + invalid.getMessage()));
+            }
+            for (var pool : draft.pools) for (var entry : pool.entries) counts.putIfAbsent(new StackKey(entry.stack), new SampleCount());
+        }
         var params = new LootParams.Builder(level)
             .withParameter(LootContextParams.ORIGIN, player == null ? Vec3.atCenterOf(level.getSharedSpawnPos()) : player.position())
             .withOptionalParameter(LootContextParams.THIS_ENTITY, player).withLuck(player == null ? 0 : player.getLuck())
             .create(LootContextParamSets.CHEST);
-        int rolls = Math.clamp(trials, 1, MAX_SAMPLES);
-        int empty = 0;
-        var random = RandomSource.create();
-        for (int i = 1; i <= rolls; i++) {
+        return new Sampling(table, params, counts, Math.clamp(trials, 1, MAX_SAMPLES), List.of());
+    }
+
+    static final class Sampling {
+        private final LootTable table;
+        private final LootParams params;
+        private final Map<StackKey, SampleCount> counts;
+        private final int requested;
+        private final List<String> errors;
+        private final RandomSource random = RandomSource.create();
+        private int rolls;
+        private int empty;
+
+        private Sampling(List<String> errors) { this(null, null, Map.of(), 0, errors); }
+
+        private Sampling(LootTable table, LootParams params, Map<StackKey, SampleCount> counts, int requested, List<String> errors) {
+            this.table = table;
+            this.params = params;
+            this.counts = counts;
+            this.requested = requested;
+            this.errors = errors;
+        }
+
+        boolean finished() { return rolls == requested; }
+
+        void roll() {
+            if (finished()) return;
+            rolls++;
             var stacks = table.getRandomItems(params, random);
             boolean any = false;
             for (var stack : stacks) {
@@ -418,15 +441,17 @@ final class StationLootTables {
                 any = true;
                 var count = counts.computeIfAbsent(new StackKey(stack), ignored -> new SampleCount());
                 count.total += stack.getCount();
-                if (count.lastRoll == i) continue;
-                count.lastRoll = i;
+                if (count.lastRoll == rolls) continue;
+                count.lastRoll = rolls;
                 count.hits++;
             }
             if (!any) empty++;
         }
-        var rows = new ArrayList<SampleRow>(counts.size());
-        counts.forEach((key, count) -> rows.add(new SampleRow(key.stack.copyWithCount(1), count.hits, count.total)));
-        return new Sample(List.of(), List.copyOf(rows), rolls, empty);
+        Sample result() {
+            var rows = new ArrayList<SampleRow>(counts.size());
+            counts.forEach((key, count) -> rows.add(new SampleRow(key.stack.copyWithCount(1), count.hits, count.total)));
+            return new Sample(errors, List.copyOf(rows), rolls, empty);
+        }
     }
 
     private record StackKey(ItemStack stack) {

@@ -35,6 +35,11 @@ record RocketPlacement(BlockPos origin, BlockPos contact, Direction facing, List
     }
 
     static RocketPlacement of(RocketPart part, UseOnContext use) {
+        return of(part, use, null);
+    }
+
+    // A client preview may reuse the same part's ordered footprint while checking the world again.
+    static RocketPlacement of(RocketPart part, UseOnContext use, RocketPlacement previous) {
         var context = new BlockPlaceContext(use);
         // Sable's block hit already reports the face in plot coordinates.
         Direction face = use.getClickedFace();
@@ -45,7 +50,8 @@ record RocketPlacement(BlockPos origin, BlockPos contact, Direction facing, List
             facing = face.getOpposite();
             origin = Engines.reversedInlet(part, contact, face);
         }
-        var cells = Engines.cells(part, origin, facing);
+        var cells = previous != null && previous.origin.equals(origin) && previous.facing == facing
+            ? previous.cells : Engines.cells(part, origin, facing);
         boolean valid = canPlace(context, use.getClickedPos(), cells);
         if (valid && (Fuselages.isLiquidFuselage(part) || Fuselages.isSolidFuselage(part))) {
             // The ordered corners enclose the complete solid rectangular footprint.

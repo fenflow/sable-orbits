@@ -40,6 +40,7 @@ final class SolidFuselageTile extends FuselageTile {
             setChanged();
         }
         if (canExport() && charge > 0) exportCharge(server);
+        discardInactiveRoutes(server.getGameTime());
     }
 
     private void exportCharge(ServerLevel server) {
@@ -54,7 +55,7 @@ final class SolidFuselageTile extends FuselageTile {
                 if (engine != null) charge -= engine.acceptSolid(charge);
             } else if (neighbor instanceof SolidFuselageTile section) {
                 if (adjacentTanks.isEmpty()) adjacentTanks = new ArrayList<>();
-                adjacentTanks.add(new AdjacentTank(section, port.targetFace()));
+                adjacentTanks.add(new AdjacentTank(section, port));
             }
         }
         FuselageTile remainderDestination = null;

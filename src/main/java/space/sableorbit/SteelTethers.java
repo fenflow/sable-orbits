@@ -141,8 +141,9 @@ public final class SteelTethers {
 
     static List<Vec3> points(ServerLevel level, BlockPos pos) {
         var tether = storage(level).byBlock.get(pos);
-        return tether == null || tether.rope == null ? List.of() : tether.rope.getPoints().stream()
-            .map(point -> new Vec3(point.x, point.y, point.z)).toList();
+        if (tether == null || tether.rope == null || !tether.rope.isActive()) return List.of();
+        tether.rope.updatePose();
+        return tether.rope.getPoints().stream().map(point -> new Vec3(point.x, point.y, point.z)).toList();
     }
 
     private static BlockEntity tile(ServerLevel level, BlockPos pos) {
@@ -291,6 +292,7 @@ public final class SteelTethers {
         double reach = player.blockInteractionRange() + 1;
         Vec3 nearest = null;
         double nearestDistance = reach * reach;
+        tether.rope.updatePose();
         var points = tether.rope.getPoints();
         for (int i = 1; i < points.size(); i++) {
             var from = points.get(i - 1);
@@ -382,7 +384,7 @@ public final class SteelTethers {
         boolean collect = !level.players().isEmpty() && level.getGameTime() % TetherSync.INTERVAL == 0;
         var physics = SubLevelPhysicsSystem.get(level);
         boolean canWinch = simulatedLoaded() && physics != null && !physics.getPaused() && !OrbitSpaces.unoccupied(level);
-        var updates = new ArrayList<TetherSync.Strand>();
+        var updates = collect ? new ArrayList<TetherSync.Candidate>() : null;
         var expired = new ArrayList<Tether>();
         for (var tether : stored.tethers.values()) {
             if (!tether.start.ready(level) || !tether.end.ready(level)) {
@@ -398,8 +400,7 @@ public final class SteelTethers {
             if (tether.rope != null && !tether.rope.isActive()) tether.stop(level);
             if (tether.rope == null) tether.start(level, first, second);
             if (tether.rope == null || !tether.rope.isActive()) continue;
-            // Sable stores solver positions separately from the Java collection exposed by getPoints().
-            tether.rope.samplePose(physics);
+            tether.rope.maintainAttachments(physics);
             double winchMovement = canWinch ? SimulatedTetherAnchor.winchSpeed(first) : 0;
             if (winchMovement != 0) {
                 double length = tether.rope.wind(winchMovement, placementRange(), SimulatedTetherAnchor.maxRopeStretch());
@@ -409,8 +410,7 @@ public final class SteelTethers {
                 }
             }
             if (collect) {
-                var points = tether.rope.getPoints().stream().map(point -> new Vec3(point.x, point.y, point.z)).toList();
-                updates.add(new TetherSync.Strand(tether.id, points,
+                updates.add(new TetherSync.Candidate(tether.id, tether.rope, tether.length,
                     new TetherSync.Anchor(tether.start.hull, visualPoint(first)),
                     new TetherSync.Anchor(tether.end.hull, visualPoint(second))));
             }

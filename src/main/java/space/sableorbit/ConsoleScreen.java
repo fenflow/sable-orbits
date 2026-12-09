@@ -33,7 +33,7 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
     private boolean directory;
     private int directoryOffset;
     private Button mapAction;
-    private int activeTab;
+    private int activeTab = -1;
     private static final int ROWS = 4;
     private ItemLore fuelLore = ItemLore.EMPTY;
     private List<List<FormattedCharSequence>> fuelPages = List.of();
@@ -82,7 +82,7 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
         var preview = menu.getSlot(Console.FUEL_PREVIEW).getItem();
         var lore = preview.getOrDefault(DataComponents.LORE, ItemLore.EMPTY);
         var data = menu.getSlot(Console.MAP).getItem().getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY);
-        if (snapshot.equals(previous) && fuelLore.equals(lore) && data.equals(mapData)) return;
+        if (activeTab == menu.tab() && snapshot.equals(previous) && fuelLore.equals(lore) && data.equals(mapData)) return;
         if (previous.isEmpty() || !snapshot.get(Console.FUEL_PREVIEW).equals(previous.get(Console.FUEL_PREVIEW))) fuelPage = 0;
         fuelLore = lore;
         fuelPages = paginateFuel(lore);
@@ -92,10 +92,10 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
         controls.clear(); rows.clear(); contactButtons.clear(); mapAction = null;
         flight = menu.flightTab();
         mapData = data;
-        directory = !data.isEmpty();
+        activeTab = menu.tab();
+        directory = activeTab == ConsoleInventory.STATIONS || activeTab == ConsoleInventory.RENDEZVOUS;
         var directoryTag = data.copyTag();
         map.update(directoryTag);
-        activeTab = flight ? 0 : directory ? directoryTag.getInt("tab") : 3;
         rendezvousQuote = directoryTag.getString("rendezvousQuote");
         if (!directory) {
             directoryOffset = 0;
@@ -311,7 +311,7 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
                 }
             }
         } else if (directory) {
-            g.drawString(font,activeTab == 2 ? "Rendezvous contacts" : "Stations in orbit",9,36,0xffbacbd6,false);
+            g.drawString(font,activeTab == ConsoleInventory.RENDEZVOUS ? "Rendezvous contacts" : "Stations in orbit",9,36,0xffbacbd6,false);
             if (directoryRows.size()>ROWS) g.drawCenteredString(font,
                 (directoryOffset+1) + "–" + Math.min(directoryRows.size(), directoryOffset+ROWS) + " / " + directoryRows.size(),
                 88,115,0xffbacbd6);

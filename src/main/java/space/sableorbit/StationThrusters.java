@@ -88,14 +88,20 @@ public final class StationThrusters {
     }
 
     static List<Propulsion> refresh(OrbitalStation station, List<Thruster> thrusters) {
-        if (thrusters.isEmpty()) return List.of();
-        var aligned = alignedDirectional(thrusters);
         var engines = ((EquipmentAccess)(Object)station).sableorbits$engines();
+        if (thrusters.isEmpty()) {
+            if (!engines.isEmpty()) engines.clear();
+            return List.of();
+        }
+        var aligned = alignedDirectional(thrusters);
+        var eligible = new ArrayList<Propulsion>();
         boolean inBurn = station.state == OrbitalStation.StationState.LEAVING || station.state == OrbitalStation.StationState.TRANSFER;
         List<Propulsion> excludedBurns = List.of();
         for (var thruster : thrusters) {
-            engines.add(thruster.engine());
-            if (!thruster.directional()) continue;
+            if (!thruster.directional()) {
+                eligible.add(thruster.engine());
+                continue;
+            }
             boolean wrong = !aligned.contains(thruster);
             var tile = thruster.engine().getBlockEntity();
             if (tile instanceof Alignment alignment && alignment.sableorbits$wrongDirection() != wrong) {
@@ -103,11 +109,16 @@ public final class StationThrusters {
                 thruster.plot().getLevel().getChunkSource().blockChanged(tile.getBlockPos());
             }
             // Preserve the departure burn if a plot turns during flight or is restored from a save.
-            if (inBurn ? !burning(tile) : wrong) engines.remove(thruster.engine());
+            if (inBurn ? burning(tile) : !wrong) eligible.add(thruster.engine());
             if (wrong && station.state == OrbitalStation.StationState.ORBIT && burning(tile)) {
                 if (excludedBurns.isEmpty()) excludedBurns = new ArrayList<>();
                 excludedBurns.add(thruster.engine());
             }
+        }
+        // NTM distributes thrust in registration order. Preserve that order after replacements as well.
+        if (!com.google.common.collect.Iterables.elementsEqual(engines, eligible)) {
+            engines.clear();
+            engines.addAll(eligible);
         }
         return excludedBurns;
     }

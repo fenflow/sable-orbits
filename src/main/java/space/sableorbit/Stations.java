@@ -2,6 +2,7 @@ package space.sableorbit;
 
 import com.hbm.packet.PlayerInformPayload;
 import com.ntmspace.orbit.*;
+import com.ntmspace.tileentity.station.TileEntityOrbitalStation;
 import dev.golem.core.net.GolemNetwork;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
@@ -226,15 +227,20 @@ final class Stations {
 
     private static List<Propulsion> refreshEquipment(OrbitalStation station, List<ServerSubLevel> parts, FlightTopology topology) {
         var equipment = (space.sableorbit.mixin.EquipmentAccess)(Object)station;
-        equipment.sableorbits$ports().clear();
-        equipment.sableorbits$mainPort(null);
-        equipment.sableorbits$engines().clear();
+        var ports = new ArrayList<TileEntityOrbitalStation>();
+        TileEntityOrbitalStation main = null;
         for (var part : parts) {
             for (var port : topology.equipment(part).ports()) {
-                station.addPort(port);
+                ports.add(port);
+                if (port.isCore()) main = port;
                 Docking.keepBerthLoaded(port);
             }
         }
+        if (!com.google.common.collect.Iterables.elementsEqual(equipment.sableorbits$ports().values(), ports)) {
+            equipment.sableorbits$ports().clear();
+            ports.forEach(station::addPort);
+        }
+        equipment.sableorbits$mainPort(main);
         var excludedBurns = StationThrusters.refresh(station, StationThrusters.installed(parts, topology));
         station.hasEngines = !station.engines().isEmpty();
         return excludedBurns;

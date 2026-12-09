@@ -32,6 +32,8 @@ final class PinMenu extends AbstractContainerMenu {
     private final DataSlot displayedPin = DataSlot.standalone();
     private final DataSlot publicSetting = DataSlot.standalone();
     private final UUID editingSalt;
+    private StationAccess.Location preflightLocation;
+    private long nextPreflightCheck;
     private boolean saved;
     private static final java.util.Map<ServerPlayer, Long> retryAfter = new java.util.WeakHashMap<>();
 
@@ -95,14 +97,26 @@ final class PinMenu extends AbstractContainerMenu {
 
     @Override public boolean stillValid(Player player) {
         if (computer == null) return true;
+        return validLocation(player, false) != null;
+    }
+
+    private StationAccess.Location validLocation(Player player, boolean action) {
         if (!player.getUUID().equals(actor) || !inRange(player, computer) || source != null && (source.isRemoved()
                 || EmergencyLandingQueue.pending(source)
-                || DerelictStatus.remaining(source) >= 0)) return false;
-        var location = StationAccess.locate(computer);
-        if (location.root() != source) return false;
-        if (mode == Mode.VISIT) return StationAccess.member(location.tag(), actor);
+                || DerelictStatus.remaining(source) >= 0)) return null;
+        var location = preflightLocation;
+        long now = player.level().getGameTime();
+        if (action || source != null || location == null || now >= nextPreflightCheck) {
+            location = StationAccess.locate(computer);
+            if (source == null) {
+                preflightLocation = location;
+                nextPreflightCheck = now + 20;
+            }
+        }
+        if (location.root() != source) return null;
+        if (mode == Mode.VISIT) return StationAccess.member(location.tag(), actor) ? location : null;
         var access = location.tag().getCompound(StationAccess.KEY);
-        return StationAccess.canManage(access, actor) && Objects.equals(editingSalt, salt(access));
+        return StationAccess.canManage(access, actor) && Objects.equals(editingSalt, salt(access)) ? location : null;
     }
 
     private static UUID salt(net.minecraft.nbt.CompoundTag access) {
@@ -110,7 +124,7 @@ final class PinMenu extends AbstractContainerMenu {
     }
 
     boolean controls(ServerPlayer pilot, ServerSubLevel station) {
-        return mode == Mode.VISIT && source == station && stillValid(pilot);
+        return mode == Mode.VISIT && source == station && validLocation(pilot, true) != null;
     }
 
     int publicSetting() { return publicSetting.get(); }
@@ -122,8 +136,9 @@ final class PinMenu extends AbstractContainerMenu {
     }
 
     boolean rename(ServerPlayer player, String value) {
-        if (player.containerMenu != this || mode != Mode.MANAGE || !stillValid(player) || !validName(value)) return false;
-        var location = StationAccess.locate(computer);
+        if (player.containerMenu != this || mode != Mode.MANAGE || !validName(value)) return false;
+        var location = validLocation(player, true);
+        if (location == null) return false;
         var access = location.tag().getCompound(StationAccess.KEY);
         var station = source == null ? null : Stations.nativeStation(source);
         if (source != null && station == null) return false;
@@ -140,9 +155,10 @@ final class PinMenu extends AbstractContainerMenu {
         return true;
     }
     @Override public boolean clickMenuButton(Player player, int id) {
-        if (mode != Mode.MANAGE || player.containerMenu != this || !stillValid(player) || id < 0 || id > 1
+        if (mode != Mode.MANAGE || player.containerMenu != this || id < 0 || id > 1
                 || !computer.getBlockState().is(com.ntmspace.registry.StationBlocks.ORBITAL_STATION_COMPUTER.get())) return false;
-        var location = StationAccess.locate(computer);
+        var location = validLocation(player, true);
+        if (location == null) return false;
         var access = location.tag().getCompound(StationAccess.KEY);
         if (location.tag().contains(LooseStations.EXPIRES)) return false;
         access.putBoolean("publicRendezvous", id == 1);
@@ -160,7 +176,8 @@ final class PinMenu extends AbstractContainerMenu {
 
     void submit(ServerPlayer player, String pin) {
         if (player.containerMenu != this) return;
-        if (!stillValid(player)) { player.closeContainer(); return; }
+        var location = validLocation(player, true);
+        if (location == null) { player.closeContainer(); return; }
         if (!StationAccess.validPin(pin)) { error.set(1); return; }
         if (mode == Mode.VISIT) {
             long now = player.getServer().overworld().getGameTime();
@@ -176,7 +193,6 @@ final class PinMenu extends AbstractContainerMenu {
             error.set(2);
             return;
         }
-        var location = StationAccess.locate(computer);
         var access = location.tag().getCompound(StationAccess.KEY);
         boolean changed = editingSalt == null ? StationAccess.setPin(player.getServer(), access, actor, pin)
             : StationAccess.changePin(player.getServer(), access, actor, editingSalt, pin);

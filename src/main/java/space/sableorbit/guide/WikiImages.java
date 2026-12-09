@@ -5,6 +5,10 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
 import javax.imageio.ImageIO;
 import java.io.ByteArrayInputStream;
@@ -19,19 +23,26 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /** An on-demand, in-memory cache shared by both client guide viewers. */
+@EventBusSubscriber(modid = "sableorbits", value = Dist.CLIENT)
 public final class WikiImages {
     public static final String OFFLINE = "[Images require internet to load them from the wiki]";
     public static final String LOADING = "Loading wiki image…";
     private static final int MAX_BYTES = 4 * 1024 * 1024;
-    private static final int CACHE_SIZE = 32;
+    private static final int MAX_IDLE_ENTRIES = 128;
+    private static final int TEXTURE_BUDGET = 32 * 1024 * 1024;
+    private static final int WORKERS = 2;
     private static final LinkedHashMap<String, Image> CACHE = new LinkedHashMap<>(32, 0.75f, true);
-    private static final ThreadPoolExecutor DOWNLOADS = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+    private static final LinkedHashMap<String, Image> waiting = new LinkedHashMap<>();
+    private static final ThreadPoolExecutor DOWNLOADS = new ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(16), task -> {
             var thread = new Thread(task, "Sable Orbits wiki images");
             thread.setDaemon(true);
             return thread;
         }, new ThreadPoolExecutor.AbortPolicy());
     private static int nextTexture;
+    private static long frame;
+    private static long textureBytes;
+    private static int activeDownloads;
 
     static {
         DOWNLOADS.allowCoreThreadTimeOut(true);
@@ -40,39 +51,69 @@ public final class WikiImages {
     private WikiImages() {}
 
     public static Image request(String key) {
-        var cached = CACHE.get(key);
         if (key.isEmpty() || key.length() > 512) return null;
-        if (cached != null && (cached.texture != null || cached.pending || Util.getMillis() < cached.retryAfter)) return cached;
-        var image = new Image();
-        CACHE.put(key, image);
-        if (CACHE.size() > CACHE_SIZE) {
-            var oldest = CACHE.pollFirstEntry().getValue();
-            if (oldest.texture != null) Minecraft.getInstance().getTextureManager().release(oldest.texture);
-        }
-        try {
-            DOWNLOADS.execute(() -> download(key, image));
-        } catch (java.util.concurrent.RejectedExecutionException ignored) {
-            CACHE.remove(key);
+        var image = CACHE.computeIfAbsent(key, unused -> new Image());
+        image.lastFrame = frame;
+        if (image.texture == null && !image.pending && Util.getMillis() >= image.retryAfter) {
+            image.pending = true;
+            waiting.put(key, image);
+            startDownloads();
         }
         return image;
     }
 
+    private static void startDownloads() {
+        while (activeDownloads < WORKERS && !waiting.isEmpty()) {
+            var entry = waiting.pollFirstEntry();
+            var image = entry.getValue();
+            image.downloading = true;
+            activeDownloads++;
+            DOWNLOADS.execute(() -> download(entry.getKey(), image));
+        }
+    }
+
+    @SubscribeEvent static void endFrame(RenderFrameEvent.Post event) {
+        if (textureBytes > TEXTURE_BUDGET || CACHE.size() > MAX_IDLE_ENTRIES) {
+            var entries = CACHE.entrySet().iterator();
+            while (entries.hasNext() && (textureBytes > TEXTURE_BUDGET || CACHE.size() > MAX_IDLE_ENTRIES)) {
+                var entry = entries.next();
+                var image = entry.getValue();
+                if (image.lastFrame == frame || image.downloading) continue;
+                if (image.texture == null && CACHE.size() <= MAX_IDLE_ENTRIES) continue;
+                waiting.remove(entry.getKey());
+                image.pending = false;
+                if (image.texture != null) {
+                    Minecraft.getInstance().getTextureManager().release(image.texture);
+                    textureBytes -= 4L * image.width * image.height;
+                    image.texture = null;
+                }
+                entries.remove();
+            }
+        }
+        frame++;
+    }
+
     private static void download(String key, Image image) {
+        NativeImage pixels = null;
         try {
             var filename = new String(Base64.getUrlDecoder().decode(key), StandardCharsets.UTF_8);
             if (!filename.matches("[^/\\\\\\p{Cntrl}]+\\.(?i:png|jpe?g|gif|webp|svg)")) return;
             var target = imageUrl(filename);
             if (target == null) return;
             var original = load(target);
-            var pixels = original == null && !target.getPath().endsWith("thumb.php")
+            pixels = original == null && !target.getPath().endsWith("thumb.php")
                 ? load(thumbnail(filename)) : original;
-            if (pixels != null) Minecraft.getInstance().execute(() -> upload(key, image, pixels));
         } catch (java.io.IOException | IllegalArgumentException ignored) {
             // The viewers display the offline message when an illustration is unavailable.
         } finally {
+            var decoded = pixels;
             Minecraft.getInstance().execute(() -> {
+                activeDownloads--;
+                image.downloading = false;
                 image.pending = false;
-                image.retryAfter = Util.getMillis() + 60_000;
+                if (decoded == null) image.retryAfter = Util.getMillis() + 60_000;
+                else upload(image, decoded);
+                startDownloads();
             });
         }
     }
@@ -155,22 +196,21 @@ public final class WikiImages {
         }
     }
 
-    private static void upload(String key, Image image, NativeImage pixels) {
-        if (CACHE.get(key) != image) {
-            pixels.close();
-            return;
-        }
+    private static void upload(Image image, NativeImage pixels) {
         image.width = pixels.getWidth();
         image.height = pixels.getHeight();
         image.texture = ResourceLocation.fromNamespaceAndPath("sableorbits", "wiki_image/" + nextTexture++);
         Minecraft.getInstance().getTextureManager().register(image.texture, new DynamicTexture(pixels));
+        textureBytes += 4L * image.width * image.height;
     }
 
     public static final class Image {
         public ResourceLocation texture;
         public int width;
         public int height;
-        public boolean pending = true;
+        public boolean pending;
+        private boolean downloading;
+        private long lastFrame;
         private long retryAfter;
     }
 }

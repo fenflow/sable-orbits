@@ -30,6 +30,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -46,12 +47,16 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-final class StationBuilder {
+public final class StationBuilder {
     private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks("sableorbits");
     private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("sableorbits");
     private static final DeferredRegister<BlockEntityType<?>> TILES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, "sableorbits");
@@ -61,6 +66,17 @@ final class StationBuilder {
     static final net.neoforged.neoforge.registries.DeferredHolder<BlockEntityType<?>, BlockEntityType<StationTrigger.Tile>> TRIGGER_TILE =
         TILES.register("station_trigger", () -> BlockEntityType.Builder.of(StationTrigger.Tile::new, TRIGGER.get()).build(null));
     private static final Map<ServerPlayer, Session> SESSIONS = new WeakHashMap<>();
+    private static final Map<MinecraftServer, ArrayDeque<PendingSample>> SAMPLES = new WeakHashMap<>();
+    private record PendingSample(ServerPlayer player, UUID editor, StationLootTables.Sampling sampling) {}
+    private static final Map<MinecraftServer, Catalog> CATALOGS = new WeakHashMap<>();
+    private record Catalog(UUID revision, ListTag assemblies, ListTag templates) {}
+
+    public static synchronized void invalidateCatalogs() { CATALOGS.clear(); }
+
+    private static synchronized Catalog catalog(ServerLevel level) {
+        return CATALOGS.computeIfAbsent(level.getServer(), ignored -> new Catalog(UUID.randomUUID(),
+            listIds(StationWorkshop.listAssemblies(level)), listIds(StationWorkshop.listTemplates(level))));
+    }
 
     enum Mode {
         EDIT("Edit or mark a block"), FIRST("Select first corner"), SECOND("Select second corner"),
@@ -113,6 +129,9 @@ final class StationBuilder {
         BLOCKS.register(bus);
         ITEMS.register(bus);
         TILES.register(bus);
+        NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> WorkshopExport.recoverAll(event.getServer()));
+        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> tickSamples(event.getServer()));
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> SAMPLES.remove(event.getServer()));
         bus.addListener(StationBuilder::network);
         bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
             if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
@@ -273,7 +292,7 @@ final class StationBuilder {
             if (!salvage.display().isEmpty()) data.put("Display", salvage.display().save(player.registryAccess()));
         }
         if (tile == null && !nativePile) {
-            data.put("Templates", listIds(StationWorkshop.listTemplates(player.serverLevel())));
+            data.put("Templates", catalog(player.serverLevel()).templates());
             if (session.templateId != null) data.putString("TemplateId", session.templateId.toString());
             data.putBoolean("Editing", StationAssemblyEditor.editing(player));
             data.putBoolean("Playtest", StationWorkshop.hasPlaytest(player));
@@ -336,6 +355,17 @@ final class StationBuilder {
     }
 
     private static void apply(ServerPlayer player, Save packet) {
+        if ("close".equals(packet.data().getString("LootOp"))) {
+            var current = SESSIONS.get(player);
+            if (current != null && current.editingLoot && packet.token().equals(current.editor)) {
+                current.editingLoot = false;
+                current.editor = null;
+                current.editing = null;
+                var pending = SAMPLES.get(player.getServer());
+                if (pending != null) pending.removeIf(job -> job.player() == player && job.editor().equals(packet.token()));
+            }
+            return;
+        }
         if (!canBuild(player) || (!player.getMainHandItem().is(WAND.get()) && !player.getOffhandItem().is(WAND.get()))) return;
         var session = session(player);
         if (!packet.token().equals(session.editor)) return;
@@ -500,6 +530,7 @@ final class StationBuilder {
         var id = resourceId(data, "DraftId");
         if (id != null) session.draftId = id;
         var state = new CompoundTag();
+        if (data.hasUUID("CatalogRevision")) state.putUUID("CatalogRevision", data.getUUID("CatalogRevision"));
         switch (operation) {
             case "tools" -> {
                 open(player, session, null);
@@ -571,6 +602,7 @@ final class StationBuilder {
     }
 
     private static boolean assemblyExists(ServerLevel level, ResourceLocation id) {
+        // A pack can be edited on disk while a picker is open. Check the actual destination before overwriting.
         try (var ids = StationWorkshop.listAssemblies(level)) {
             return ids.anyMatch(id::equals);
         }
@@ -608,10 +640,18 @@ final class StationBuilder {
         if (session.draftId != null) data.putString("DraftId", session.draftId.toString());
         data.putBoolean("HasDraft", StationAssemblyEditor.hasDraft(player));
         data.putBoolean("Playtest", StationWorkshop.hasPlaytest(player));
-        data.put("Assemblies", listIds(StationWorkshop.listAssemblies(player.serverLevel())));
-        data.put("Templates", listIds(StationWorkshop.listTemplates(player.serverLevel())));
+        attachCatalog(player.serverLevel(), data);
         overlay(player, session);
         PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.ASSEMBLY, data));
+    }
+
+    static void attachCatalog(ServerLevel level, CompoundTag data) {
+        var catalog = catalog(level);
+        if (!data.hasUUID("CatalogRevision") || !data.getUUID("CatalogRevision").equals(catalog.revision())) {
+            data.put("Assemblies", catalog.assemblies());
+            data.put("Templates", catalog.templates());
+        }
+        data.putUUID("CatalogRevision", catalog.revision());
     }
 
     private static ListTag listIds(Stream<ResourceLocation> ids) {
@@ -706,6 +746,8 @@ final class StationBuilder {
         var reply = new CompoundTag();
         var operation = request.getString("LootOp");
         var messages = new ListTag();
+        var pending = SAMPLES.get(player.getServer());
+        if (pending != null) pending.removeIf(job -> job.player() == player);
         if (operation.equals("load") && id != null) {
             lootEditor(player, session, id);
             return;
@@ -716,21 +758,10 @@ final class StationBuilder {
             for (var option : StationLootTables.Scenario.values()) {
                 if (option.name().equals(request.getString("Scenario"))) scenario = option;
             }
-            var sample = draft == null && scenario == StationLootTables.Scenario.CURRENT
-                ? StationLootTables.sample(level, id, player, request.getInt("Trials"))
-                : StationLootTables.sample(level, id, draft, player, request.getInt("Trials"), scenario);
-            sample.errors().forEach(message -> messages.add(StringTag.valueOf(message)));
-            var rows = new ListTag();
-            for (var row : sample.rows().stream().limit(128).toList()) {
-                var stack = new CompoundTag();
-                stack.put("Stack", row.stack().save(player.registryAccess()));
-                stack.putInt("Hits", row.hits());
-                stack.putLong("Total", row.total());
-                rows.add(stack);
-            }
-            reply.put("Rows", rows);
-            reply.putInt("Rolls", sample.rolls());
-            reply.putInt("Empty", sample.emptyRolls());
+            var sampling = StationLootTables.beginSample(level, id, draft, player, request.getInt("Trials"), scenario);
+            SAMPLES.computeIfAbsent(player.getServer(), ignored -> new ArrayDeque<>())
+                .addLast(new PendingSample(player, session.editor, sampling));
+            return;
         } else if (id == null) {
             messages.add(StringTag.valueOf("Enter a valid loot table ID."));
         } else if (operation.equals("save")) {
@@ -752,6 +783,52 @@ final class StationBuilder {
         }
         reply.put("Messages", messages);
         PacketDistributor.sendToPlayer(player, new Open(session.editor, Open.LOOT_REPLY, reply));
+    }
+
+    private static void tickSamples(MinecraftServer server) {
+        var pending = SAMPLES.get(server);
+        if (pending == null) return;
+        long started = System.nanoTime();
+        for (int rolls = 0; rolls < 64 && !pending.isEmpty(); rolls++) {
+            var job = pending.removeFirst();
+            var player = job.player();
+            var session = SESSIONS.get(player);
+            if (session != null && job.editor().equals(session.editor) && session.editingLoot
+                    && player.serverLevel().dimension().location().equals(session.dimension)
+                    && server.getPlayerList().getPlayer(player.getUUID()) == player && canBuild(player)) {
+                var sampling = job.sampling();
+                try { sampling.roll(); }
+                catch (RuntimeException error) {
+                    com.mojang.logging.LogUtils.getLogger().warn("Could not sample workshop loot", error);
+                    sendSample(player, job.editor(), new StationLootTables.Sample(List.of("Could not roll this table. Check the server log."),
+                        List.of(), 0, 0));
+                    break;
+                }
+                if (sampling.finished()) sendSample(player, job.editor(), sampling.result());
+                else pending.addLast(job);
+            }
+            if (System.nanoTime() - started >= 1_000_000L) break;
+        }
+        if (pending.isEmpty()) SAMPLES.remove(server);
+    }
+
+    private static void sendSample(ServerPlayer player, UUID editor, StationLootTables.Sample sample) {
+        var reply = new CompoundTag();
+        var messages = new ListTag();
+        sample.errors().forEach(message -> messages.add(StringTag.valueOf(message)));
+        reply.put("Messages", messages);
+        var rows = new ListTag();
+        for (var row : sample.rows().stream().limit(128).toList()) {
+            var stack = new CompoundTag();
+            stack.put("Stack", row.stack().save(player.registryAccess()));
+            stack.putInt("Hits", row.hits());
+            stack.putLong("Total", row.total());
+            rows.add(stack);
+        }
+        reply.put("Rows", rows);
+        reply.putInt("Rolls", sample.rolls());
+        reply.putInt("Empty", sample.emptyRolls());
+        PacketDistributor.sendToPlayer(player, new Open(editor, Open.LOOT_REPLY, reply));
     }
 
     record Open(UUID token, int editor, CompoundTag data) implements CustomPacketPayload {
