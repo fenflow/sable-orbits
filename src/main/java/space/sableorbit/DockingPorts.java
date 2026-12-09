@@ -56,6 +56,7 @@ final class DockingPorts {
         BLOCKS.register(bus);
         ITEMS.register(bus);
         TYPES.register(bus);
+        DockingSearch.register(bus);
         DockingPortMenu.MENUS.register(bus);
         bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
             if (event.getTabKey() != CreativeModeTabs.REDSTONE_BLOCKS) return;

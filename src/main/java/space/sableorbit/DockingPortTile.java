@@ -10,7 +10,6 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.ListTag;
@@ -53,7 +52,10 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
 
     @Override public void onLoad() {
         super.onLoad();
-        if (level instanceof ServerLevel server) server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+        if (level instanceof ServerLevel server) {
+            DockingSearch.loaded(server, this);
+            server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+        }
     }
 
     boolean powered() {
@@ -84,12 +86,6 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
     }
 
     Vector3d worldCenter(@Nullable ServerSubLevel plot) { return front.center(plot); }
-
-    private Vector3d worldFacing(@Nullable ServerSubLevel plot) {
-        var face = facing();
-        var outward = new Vector3d(face.getStepX(), face.getStepY(), face.getStepZ());
-        return plot == null ? outward : plot.logicalPose().transformNormal(outward);
-    }
 
     @Nullable DockingPortTile partner(boolean rear) {
         var socket = rear ? back : front;
@@ -144,6 +140,7 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
     @Override public void setRemoved() {
         if (front.coupling != null) front.coupling.suspend();
         if (back != null && back.coupling != null) back.coupling.suspend();
+        if (level instanceof ServerLevel server) DockingSearch.removed(server, this);
         super.setRemoved();
     }
 
@@ -155,9 +152,10 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
         front.tick(server);
         if (back != null) back.tick(server);
         if (!front.free() && (back == null || !back.free())) return;
-        if (Math.floorMod(server.getGameTime() + worldPosition.hashCode(), 4) != 0) return;
         var plot = plot();
-        if (plot != null) findPartner(server, plot);
+        if (plot != null && Math.floorMod(server.getGameTime() + worldPosition.hashCode() + plot.getUniqueId().hashCode(), 4) == 0) {
+            findPartner(server, plot);
+        }
     }
 
     boolean restoreWorkshopLatch(DockingPortTile peer, boolean rear, boolean peerRear) {
@@ -391,37 +389,25 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
         }
     }
 
+    boolean canSearch(DockingPortTile candidate) {
+        return !candidate.isRemoved() && candidate.getBlockState().is(getBlockState().getBlock())
+            && (door() || candidate.front.free() && candidate.powered());
+    }
+
     private void findPartner(ServerLevel level, ServerSubLevel plot) {
-        var container = SubLevelContainer.getContainer(level);
-        if (container == null) return;
-        var center = front.center(plot);
-        var facing = worldFacing(plot);
-        if (!center.isFinite() || !facing.isFinite()) return;
+        var pose = new DockingSearch.MatingPose();
+        if (!pose.set(this, plot)) return;
         // One spatial query covers both planes. A middle door can acquire both joints in this pass.
-        var forward = front.free() ? new Search(front, center, facing) : null;
-        var reverse = back != null && back.free() ? new Search(back, back.center(plot), new Vector3d(facing).negate()) : null;
+        var forward = front.free() ? new Search(front, pose.front, pose.normal) : null;
+        var reverse = back != null && back.free() ? new Search(back, pose.rear, new Vector3d(pose.normal).negate()) : null;
+        var center = forward == null ? pose.rear : pose.front;
         var search = new BoundingBox3d(center.x, center.y, center.z, center.x, center.y, center.z);
-        if (reverse != null) search.expandTo(reverse.center.x, reverse.center.y, reverse.center.z);
+        if (forward != null && reverse != null) search.expandTo(reverse.center.x, reverse.center.y, reverse.center.z);
         search.expand(CAPTURE_RANGE);
-        for (var subLevel : container.queryIntersecting(search)) {
-            if (!(subLevel instanceof ServerSubLevel other) || other == plot || other.isRemoved()) continue;
-            for (var actor : other.getPlot().getBlockEntityActors()) {
-                if (!(actor instanceof DockingPortTile peer) || !peer.getBlockState().is(getBlockState().getBlock())) continue;
-                if (forward != null) forward.consider(peer, other);
-                if (reverse != null) reverse.consider(peer, other);
-            }
-        }
-        for (int x = SectionPos.posToSectionCoord(search.minX); x <= SectionPos.posToSectionCoord(search.maxX); x++) {
-            for (int z = SectionPos.posToSectionCoord(search.minZ); z <= SectionPos.posToSectionCoord(search.maxZ); z++) {
-                var chunk = level.getChunkSource().getChunkNow(x, z);
-                if (chunk == null || container.inBounds(chunk.getPos())) continue;
-                for (var tile : chunk.getBlockEntities().values()) {
-                    if (!(tile instanceof DockingPortTile peer) || !peer.getBlockState().is(getBlockState().getBlock())) continue;
-                    if (forward != null) forward.consider(peer, null);
-                    if (reverse != null) reverse.consider(peer, null);
-                }
-            }
-        }
+        DockingSearch.nearby(level, plot, this, search, (peer, other, mating) -> {
+            if (forward != null) forward.consider(peer, other, mating);
+            if (reverse != null) reverse.consider(peer, other, mating);
+        });
         if (forward != null) forward.capture(plot);
         if (reverse != null) reverse.capture(plot);
     }
@@ -430,6 +416,7 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
         final Socket socket;
         final Vector3d center;
         final Vector3d facing;
+        final Vector3d difference = new Vector3d();
         double nearest = CAPTURE_RANGE * CAPTURE_RANGE;
         Socket peer;
         ServerSubLevel plot;
@@ -440,21 +427,18 @@ class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
             this.facing = facing;
         }
 
-        void consider(DockingPortTile candidate, @Nullable ServerSubLevel other) {
-            if (candidate == DockingPortTile.this || candidate.isRemoved()) return;
-            var opposite = candidate.worldFacing(other);
-            if (!opposite.isFinite()) return;
-            double dot = opposite.dot(facing);
-            var target = candidate.front;
-            if (dot > .25 && candidate.back != null) {
-                target = candidate.back;
-                opposite.negate();
-            } else if (dot >= -.25) return;
-            var difference = target.center(other).sub(center);
+        void consider(DockingPortTile candidate, @Nullable ServerSubLevel other, DockingSearch.MatingPose pose) {
+            double dot = pose.normal.dot(facing);
+            boolean rear = dot > .25 && candidate.back != null;
+            if (!rear && dot >= -.25) return;
+            var target = rear ? candidate.back : candidate.front;
+            difference.set(rear ? pose.rear : pose.front).sub(center);
             double distance = difference.lengthSquared();
-            if (!Double.isFinite(distance) || distance >= nearest || difference.dot(facing) < -.125
-                    || difference.dot(opposite) > .125) return;
-            if (door() && (socket.behindDoor(difference.dot(facing)) || target.behindDoor(-difference.dot(opposite)))) return;
+            if (!Double.isFinite(distance) || distance >= nearest) return;
+            double depth = difference.dot(facing);
+            double peerDepth = difference.dot(pose.normal) * (rear ? 1 : -1);
+            if (depth < -.125 || peerDepth < -.125) return;
+            if (door() && (socket.behindDoor(depth) || target.behindDoor(peerDepth))) return;
             // A closer, unpowered door still physically blocks capture through its rim.
             if (!target.free() || !candidate.powered()) {
                 if (!door()) return;

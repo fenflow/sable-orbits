@@ -53,7 +53,7 @@ final class DockingDoorBlock extends DockingPortBlock implements ILookOverlay {
         builder.add(FACING, POWERED, CELL, FOOTPRINT_ROTATION, OPEN);
     }
 
-    @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.ENTITYBLOCK_ANIMATED; }
+    @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
 
     @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return openDoor(state) ? Shapes.empty() : Shapes.block();

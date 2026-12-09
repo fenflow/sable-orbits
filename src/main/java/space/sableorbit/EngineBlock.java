@@ -40,6 +40,10 @@ final class EngineBlock extends Block implements EntityBlock, WorldlyContainerHo
     @Override protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (level.getBlockEntity(pos) instanceof EngineTile section) section.checkSection(level);
     }
+    @Override protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor,
+                                             BlockPos from, boolean moving) {
+        if (level instanceof ServerLevel && level.getBlockEntity(pos) instanceof EngineTile section) section.invalidateRedstone();
+    }
     @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
         if (level instanceof ServerLevel server && !next.is(this) && !moving
                 && level.getBlockEntity(pos) instanceof EngineTile tile && tile.isMaster()) tile.checkRemainingSections(server);

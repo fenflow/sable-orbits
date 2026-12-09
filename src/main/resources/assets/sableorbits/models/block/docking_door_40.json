@@ -1,5 +1,15 @@
 {
+  "loader": "neoforge:obj",
+  "model": "sableorbits:models/block/docking_door_40.obj",
+  "render_type": "minecraft:cutout",
+  "ambientocclusion": false,
+  "automatic_culling": false,
+  "emissive_ambient": false,
+  "flip_v": true,
+  "visibility": { "Panel": false },
   "textures": {
-    "particle": "sableorbits:block/door_40"
+    "rim": "sableorbits:block/door_40",
+    "panel": "sableorbits:block/door_moving_40",
+    "particle": "#rim"
   }
 }

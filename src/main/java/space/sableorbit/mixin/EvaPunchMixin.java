@@ -13,10 +13,10 @@ import space.sableorbit.EvaPunch;
 abstract class EvaPunchMixin {
     @Inject(method = "handle", at = @At("HEAD"), cancellable = true)
     private void sableorbits$freePunch(PacketContext context, CallbackInfo callback) {
-        if (context.player() instanceof ServerPlayer player && EvaPunch.active(player)) {
+        if (context.player() instanceof ServerPlayer player
+                && EvaPunch.handle(player, ((ServerboundPunchSubLevelPacket)(Object)this).punchedBlock())) {
             // Replace Sable's grounded push, including the two-deck reaction impulse.
             callback.cancel();
-            EvaPunch.punch(player, ((ServerboundPunchSubLevelPacket)(Object)this).punchedBlock());
         }
     }
 }

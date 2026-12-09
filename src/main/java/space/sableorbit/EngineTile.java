@@ -13,10 +13,14 @@ import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.*;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.WorldlyContainer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -48,12 +52,15 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     private net.minecraft.network.chat.Component transferError;
     private boolean refreshPortsOnTick;
     private List<BlockPos> cells = List.of();
+    private int redstoneInput = -1;
+    private List<ChunkPos> adjacentSignalChunks = List.of();
+    private boolean[] loadedSignalChunks = {};
     EngineTile(BlockPos pos, BlockState state) { super(Engines.TILE.get(),pos,state); }
     void initialize(RocketPart part, BlockPos toCore) {
         engine = part;
         offset = toCore;
         if (part != null && offset.equals(BlockPos.ZERO)) {
-            cells = Engines.cells(part,worldPosition,nozzle(), getBlockState().getValue(RocketPlacement.FOOTPRINT_ROTATION));
+            updateFootprint();
             tanks = java.util.stream.Stream.of(part.getFuel(),part.getOxidizer())
                 .filter(f -> f != null && f != Fluids.NONE).map(f -> new FluidTankNTM(f,CAPACITY)).toArray(FluidTankNTM[]::new);
             for (var tank : tanks) tank.bindOwner(this);
@@ -96,7 +103,7 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         transferBurn = active;
         throttle = 0;
         setChanged();
-        if (level != null) level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
+        if (level instanceof ServerLevel server) syncBurn(server);
         return 20;
     }
     net.minecraft.world.phys.AABB bounds() {
@@ -115,8 +122,47 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         tag.putByte("throttle", (byte)throttle);
         return tag;
     }
-    @Override public net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket getUpdatePacket() {
-        return net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket.create(this);
+
+    @Override public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    ClientboundBlockEntityDataPacket burnUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this, (tile, provider) -> {
+            var tag = new CompoundTag();
+            tag.putByte("burnVisual", (byte)(throttle | (transferBurn ? 16 : 0)));
+            return tag;
+        });
+    }
+
+    private void syncBurn(ServerLevel server) {
+        var packet = burnUpdatePacket();
+        if (Sable.HELPER.getContaining(server, worldPosition) instanceof ServerSubLevel plot) {
+            var players = server.getServer().getPlayerList();
+            for (var id : plot.getTrackingPlayers()) {
+                var player = players.getPlayer(id);
+                if (player != null && player.level() == server) player.connection.send(packet);
+            }
+        } else {
+            for (var player : server.getChunkSource().chunkMap.getPlayers(new ChunkPos(worldPosition), false)) {
+                player.connection.send(packet);
+            }
+        }
+    }
+
+    @Override public void onDataPacket(Connection connection, ClientboundBlockEntityDataPacket packet,
+                                       HolderLookup.Provider provider) {
+        handleUpdateTag(packet.getTag(), provider);
+    }
+
+    @Override public void handleUpdateTag(CompoundTag tag, HolderLookup.Provider provider) {
+        if (tag.contains("burnVisual", Tag.TAG_BYTE)) {
+            int visual = tag.getByte("burnVisual");
+            throttle = visual & 15;
+            transferBurn = (visual & 16) != 0;
+        } else if (!tag.isEmpty()) {
+            super.handleUpdateTag(tag, provider);
+        }
     }
     Direction nozzle() { return getBlockState().getValue(EngineBlock.FACING); }
     org.joml.Quaternionf modelRotation() { return RocketPlacement.modelRotation(getBlockState(), nozzle().getOpposite()); }
@@ -162,7 +208,20 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         super.onLoad();
         // A rear section and its master can load in different chunks.
         refreshPortsOnTick = engine != null && rearSection();
-        if (level instanceof ServerLevel server && !isMaster()) server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+        if (level instanceof ServerLevel server) {
+            invalidateRedstone();
+            if (!isMaster()) server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+        }
+    }
+
+    @Override public void setBlockState(BlockState state) {
+        var previous = getBlockState();
+        super.setBlockState(state);
+        if (engine != null && isMaster() && state.is(Engines.BLOCK.get()) && previous.is(state.getBlock())
+                && (previous.getValue(EngineBlock.FACING) != nozzle()
+                    || previous.getValue(RocketPlacement.FOOTPRINT_ROTATION) != state.getValue(RocketPlacement.FOOTPRINT_ROTATION))) {
+            updateFootprint();
+        }
     }
 
     void checkSection(ServerLevel level) {
@@ -170,11 +229,60 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         var masterPos = masterPos();
         if (!level.hasChunkAt(masterPos)) {
             level.scheduleTick(worldPosition, getBlockState().getBlock(), 20);
-        } else if (master() == null) {
-            level.removeBlock(worldPosition, false);
-        } else if (refreshPortsOnTick) {
-            refreshPorts();
+        } else {
+            var master = master();
+            if (master == null) level.removeBlock(worldPosition, false);
+            else {
+                master.redstoneInput = -1;
+                if (refreshPortsOnTick) refreshPorts();
+            }
         }
+    }
+
+    void invalidateRedstone() {
+        var master = master();
+        if (master != null) master.redstoneInput = -1;
+    }
+
+    private void updateFootprint() {
+        cells = Engines.cells(engine, worldPosition, nozzle(), getBlockState().getValue(RocketPlacement.FOOTPRINT_ROTATION));
+        initializeSignalChunks();
+    }
+
+    private void initializeSignalChunks() {
+        var first = cells.getFirst();
+        var last = cells.getLast();
+        // Strong input through an adjacent conductor can look one block farther out.
+        int minX = SectionPos.blockToSectionCoord(Math.min(first.getX(), last.getX()) - 2);
+        int maxX = SectionPos.blockToSectionCoord(Math.max(first.getX(), last.getX()) + 2);
+        int minZ = SectionPos.blockToSectionCoord(Math.min(first.getZ(), last.getZ()) - 2);
+        int maxZ = SectionPos.blockToSectionCoord(Math.max(first.getZ(), last.getZ()) + 2);
+        var own = new ChunkPos(worldPosition);
+        var nearby = new ArrayList<ChunkPos>();
+        for (int x = minX; x <= maxX; x++) for (int z = minZ; z <= maxZ; z++) {
+            if (x != own.x || z != own.z) nearby.add(new ChunkPos(x, z));
+        }
+        adjacentSignalChunks = List.copyOf(nearby);
+        loadedSignalChunks = new boolean[nearby.size()];
+        redstoneInput = -1;
+    }
+
+    private int redstone(ServerLevel level) {
+        for (int i = 0; i < adjacentSignalChunks.size(); i++) {
+            var chunk = adjacentSignalChunks.get(i);
+            boolean loaded = level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null;
+            if (loaded != loadedSignalChunks[i]) redstoneInput = -1;
+            loadedSignalChunks[i] = loaded;
+        }
+        if (redstoneInput >= 0) return redstoneInput;
+        int signal = 0;
+        for (var cell : cells) {
+            int input = solidInput == null ? level.getBestNeighborSignal(cell) : (level.hasNeighborSignal(cell) ? 15 : 0);
+            signal = Math.max(signal, input);
+            if (signal == 15) break;
+        }
+        redstoneInput = signal;
+        return redstoneInput;
     }
 
     void checkRemainingSections(ServerLevel level) {
@@ -312,12 +420,14 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         int next = burn(server);
         if (throttle != next && !isRemoved()) {
             throttle = next;
-            level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
+            syncBurn(server);
         }
     }
     private int burn(ServerLevel server) {
         if (OrbitSpaces.unoccupied(server)) return 0;
         if (Math.floorMod(server.getGameTime() + worldPosition.hashCode(), 20) == 0) {
+            // Reconcile silent source changes, such as replacing a powered block beyond a conductor.
+            redstoneInput = -1;
             for (var cell : cells) {
                 if (server.hasChunkAt(cell) && !(server.getBlockEntity(cell) instanceof EngineTile section && section.master() == this)) {
                     dismantle(true);
@@ -330,14 +440,9 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         } else if (liquidCredit < liquidBurnRate) {
             for (var tank : tanks) if (tank.getFill() == 0) return 0;
         }
-        int signal = 0;
-        for (var cell : cells) {
-            signal = Math.max(signal, server.getBestNeighborSignal(cell));
-            if (signal == 15 || (signal > 0 && solidInput != null)) break;
-        }
+        int signal = redstone(server);
         if (signal == 0 || Hooks.passengerInTransfer(server, worldPosition)) return 0;
         if (tanks.length == 0) {
-            signal = 15;
             solid -= SOLID_BURN_PER_TICK;
         } else {
             int due = liquidBurnRate * signal - liquidCredit;

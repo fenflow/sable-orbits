@@ -1,11 +1,17 @@
 package space.sableorbit;
 
+import com.ntmspace.atmosphere.AtmosphereHandler;
 import com.ntmspace.atmosphere.Sealing;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -25,6 +31,8 @@ public final class VentSeals {
         ResourceLocation.fromNamespaceAndPath("sableorbits", "airtight"));
     private static final Direction[] SIDES = Direction.values();
     private static final Map<VoxelShape, List<Sheet>> SHEETS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Level, Long2ObjectOpenHashMap<LongOpenHashSet>> FRAMES = new WeakHashMap<>();
+    private static final ThreadLocal<Long2ByteOpenHashMap> FILL_CACHE = new ThreadLocal<>();
 
     private VentSeals() {}
 
@@ -34,11 +42,55 @@ public final class VentSeals {
         var shape = state.getCollisionShape(level, pos);
         if (shape.isEmpty()) return false;
         if (Block.isShapeFullBlock(shape)) return true;
-        for (var sheet : SHEETS.computeIfAbsent(shape, VentSeals::sheets)) {
-            if (sheet.framed(level, pos)) return true;
+        var sheets = SHEETS.computeIfAbsent(shape, VentSeals::sheets);
+        if (sheets.isEmpty()) return false;
+        var cache = FILL_CACHE.get();
+        long key = pos.asLong();
+        if (cache != null && cache.containsKey(key)) return cache.get(key) == 1;
+        if (level instanceof ServerLevel) {
+            FRAMES.computeIfAbsent(level, unused -> new Long2ObjectOpenHashMap<>())
+                .computeIfAbsent(chunk(pos), unused -> new LongOpenHashSet()).add(key);
         }
-        return false;
+        boolean sealed = false;
+        for (var sheet : sheets) if (sheet.framed(level, pos)) {
+            sealed = true;
+            break;
+        }
+        if (cache != null) cache.put(key, sealed ? (byte)1 : (byte)2);
+        return sealed;
     }
+
+    public static void withFillCache(Runnable fill) {
+        var previous = FILL_CACHE.get();
+        FILL_CACHE.set(new Long2ByteOpenHashMap());
+        try {
+            fill.run();
+        } finally {
+            if (previous == null) FILL_CACHE.remove();
+            else FILL_CACHE.set(previous);
+        }
+    }
+
+    public static boolean unchangedDoorSeal(BlockState previous, BlockState state) {
+        return previous.getBlock() instanceof DockingDoorBlock && state.is(previous.getBlock());
+    }
+
+    public static void queueFrameChanges(ServerLevel level, BlockPos changed) {
+        var chunks = FRAMES.get(level);
+        if (chunks == null || chunks.isEmpty()) return;
+        for (var side : SIDES) {
+            var neighbor = changed.relative(side);
+            var seals = chunks.get(chunk(neighbor));
+            if (seals != null && seals.contains(neighbor.asLong())) AtmosphereHandler.topologyChanged(level, neighbor);
+        }
+    }
+
+    public static void unloadChunk(Level level, long chunk) {
+        var frames = FRAMES.get(level);
+        if (frames != null) frames.remove(chunk);
+    }
+
+    private static long chunk(BlockPos pos) { return ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4); }
 
     // Inspired by Ad Astra's FloodFill3D. Test actual covered slices, so a hollow frame
     // or several disconnected pieces with a full bounding box cannot seal a room.

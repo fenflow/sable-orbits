@@ -160,7 +160,7 @@ final class DockingDoorTile extends DockingPortTile {
         }
 
         void tick(long now) {
-            if (now >= nextCheck) {
+            if (now >= nextCheck || air.needsCheck()) {
                 boolean allow = air.allow();
                 nextCheck = now + (allow ? 5 : 20);
                 openAt = Long.MAX_VALUE;

@@ -238,20 +238,29 @@ class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCollision
     }
 
     boolean complete(Level level, BlockPos master, BlockState state) {
-        var cells = cells(master, state);
-        var unpowered = structural(state);
+        return complete(level, cells(master, state), state);
+    }
+
+    private boolean complete(Level level, List<BlockPos> cells, BlockState state) {
+        var expected = structural(state);
         for (int index = 0; index < cells.size(); index++) {
             var pos = cells.get(index);
-            if (!level.hasChunkAt(pos)) return false;
-            var current = level.getBlockState(pos);
-            if (!current.is(this) || structural(current) != unpowered.setValue(sectionProperty(), index)) return false;
+            if (!level.hasChunkAt(pos) || !matchesSection(level.getBlockState(pos), expected, index)) return false;
         }
         return true;
     }
 
+    private boolean matchesSection(BlockState current, BlockState expected, int index) {
+        return current.is(this) && structural(current) == expected.setValue(sectionProperty(), index);
+    }
+
     @Override protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState previous, boolean moving) {
         super.onPlace(state, level, pos, previous, moving);
-        if (!previous.is(this) && level instanceof ServerLevel server) server.scheduleTick(pos, this, 1);
+        if (!previous.is(this) && level instanceof ServerLevel server) {
+            var master = pos.subtract(sectionOffset(state, state.getValue(sectionProperty())));
+            boolean hasMaster = level.hasChunkAt(master) && matchesSection(level.getBlockState(master), structural(state), 0);
+            server.scheduleTick(hasMaster ? master : pos, this, 1);
+        }
     }
 
     @Override protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor, BlockPos from, boolean moving) {
@@ -262,28 +271,45 @@ class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCollision
 
     @Override protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         int section = state.getValue(sectionProperty());
+        if (!wide()) {
+            if (section == 0) refreshPower(level, pos, state);
+            return;
+        }
         var master = pos.subtract(sectionOffset(state, section));
-        if (wide()) {
-            for (var cell : cells(master, state)) {
-                if (!level.hasChunkAt(cell)) {
-                    level.scheduleTick(pos, this, 20);
-                    return;
-                }
-            }
-            if (!complete(level, master, state)) {
-                level.removeBlock(pos, false);
+        var expected = structural(state);
+        if (section != 0 && level.hasChunkAt(master) && matchesSection(level.getBlockState(master), expected, 0)) {
+            level.scheduleTick(master, this, 1);
+            return;
+        }
+        var cells = cells(master, state);
+        boolean complete = true;
+        for (int index = 0; index < cells.size(); index++) {
+            var cell = cells.get(index);
+            if (!level.hasChunkAt(cell)) {
+                level.scheduleTick(pos, this, 20);
                 return;
             }
+            if (complete && !matchesSection(level.getBlockState(cell), expected, index)) complete = false;
         }
-        if (section == 0) refreshPower(level, pos, state);
+        if (complete) {
+            refreshPower(level, master, state, cells, true);
+            return;
+        }
+        for (int index = 0; index < cells.size(); index++) {
+            var cell = cells.get(index);
+            if (matchesSection(level.getBlockState(cell), expected, index)) level.removeBlock(cell, false);
+        }
     }
 
     void refreshPower(ServerLevel level, BlockPos pos, BlockState state) {
+        refreshPower(level, pos, state, cells(pos, state), false);
+    }
+
+    private void refreshPower(ServerLevel level, BlockPos pos, BlockState state, List<BlockPos> cells, boolean structureComplete) {
         boolean powered = false;
-        var cells = cells(pos, state);
         for (int index = 0; index < cells.size(); index++) {
             if (!aperture(index) && level.hasChunkAt(cells.get(index)) && level.hasNeighborSignal(cells.get(index))) {
-                powered = !wide() || complete(level, pos, state);
+                powered = structureComplete || !wide() || complete(level, cells, state);
                 break;
             }
         }
@@ -300,13 +326,23 @@ class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCollision
         if (level instanceof ServerLevel server && !moving && !next.is(this)) {
             int section = state.getValue(sectionProperty());
             var master = pos.subtract(sectionOffset(state, section));
+            var expected = structural(state);
             if (server.hasChunkAt(master) && server.getBlockEntity(master) instanceof DockingPortTile port
-                    && port.getBlockState().is(this) && structural(port.getBlockState()) == structural(state.setValue(sectionProperty(), 0))) {
+                    && matchesSection(port.getBlockState(), expected, 0)) {
                 port.disconnect();
-                if (wide() && section != 0) refreshPower(server, master, port.getBlockState());
+                if (wide() && section != 0 && port.powered()) {
+                    server.setBlock(master, port.getBlockState().setValue(POWERED, false), UPDATE_CLIENTS);
+                }
             }
-            if (wide()) for (var cell : cells(master, state)) {
-                if (!cell.equals(pos) && server.hasChunkAt(cell) && server.getBlockState(cell).is(this)) server.scheduleTick(cell, this, 1);
+            if (wide()) {
+                var cells = cells(master, state);
+                for (int index = 0; index < cells.size(); index++) {
+                    var cell = cells.get(index);
+                    if (!cell.equals(pos) && server.hasChunkAt(cell) && matchesSection(server.getBlockState(cell), expected, index)) {
+                        server.scheduleTick(cell, this, 1);
+                        break;
+                    }
+                }
             }
         }
         super.onRemove(state, level, pos, next, moving);

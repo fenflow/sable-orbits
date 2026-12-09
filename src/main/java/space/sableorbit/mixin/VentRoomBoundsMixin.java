@@ -1,5 +1,7 @@
 package space.sableorbit.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.ntmspace.atmosphere.AtmosphereBlob;
 import com.ntmspace.atmosphere.AtmosphereProvider;
@@ -17,14 +19,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import space.sableorbit.DockAir;
 import space.sableorbit.GravityFrame;
 import space.sableorbit.VentSeals;
 
 @Mixin(value = AtmosphereBlob.class, remap = false)
 abstract class VentRoomBoundsMixin implements GravityFrame.RoomBounds {
     @Shadow @Final protected AtmosphereProvider handler;
-    @Shadow private void addSingleBlock(BlockPos cell) { throw new AssertionError(); }
     @Unique private BoundingBox3i sableorbits$bounds;
 
     // Preserve NTM's explicit seals, folded HBM doors and unsealable tag. Replace
@@ -34,6 +34,11 @@ abstract class VentRoomBoundsMixin implements GravityFrame.RoomBounds {
     private static void testSheet(Level level, BlockPos pos, CallbackInfoReturnable<Boolean> result,
                                   @Local BlockState state) {
         result.setReturnValue(VentSeals.closed(level, pos, state));
+    }
+
+    @WrapMethod(method = "run")
+    private void cacheFrameChecks(Operation<Void> original) {
+        VentSeals.withFillCache(() -> original.call());
     }
 
     // Thin ceilings and open mating planes can be above the motion-blocking
@@ -46,42 +51,18 @@ abstract class VentRoomBoundsMixin implements GravityFrame.RoomBounds {
         }
     }
 
-    // Aperture air is bounded by the mating plane. Never start a native flood
-    // through the exterior of either plot when a block changes outside the ship.
-    @Inject(method = "addBlock", at = @At("HEAD"), cancellable = true)
-    private void fillPassage(BlockPos cell, CallbackInfo ci) {
-        if (handler instanceof DockAir.SharedVent vent && !vent.passage().isEmpty()) {
-            if (cell.equals(vent.getRootPosition())) {
-                for (var pos : vent.passage()) addSingleBlock(pos);
-                vent.onBlobCreated((AtmosphereBlob)(Object)this);
-            }
-            ci.cancel();
-        }
-    }
-
-    @Inject(method = "removeBlock", at = @At("HEAD"), cancellable = true)
-    private void retainPassage(BlockPos cell, CallbackInfo ci) {
-        if (handler instanceof DockAir.SharedVent vent && !vent.passage().isEmpty()) ci.cancel();
-    }
-
     // Index native room growth. Removed cells may leave a larger box until the next
     // rebuild, so the live graph still owns membership and pressure checks.
     @Inject(method = "addSingleBlock", at = @At("HEAD"))
     private void growRoomBounds(BlockPos cell, CallbackInfo ci) {
-        if (!(handler instanceof TileEntityAirPump || handler instanceof DockAir.SharedVent)) return;
+        if (!(handler instanceof TileEntityAirPump)) return;
         if (sableorbits$bounds == null) sableorbits$bounds = new BoundingBox3i(cell, cell);
         else sableorbits$bounds.expandTo(cell.getX(), cell.getY(), cell.getZ());
-    }
-
-    @Inject(method = "removeBlock", at = @At("RETURN"))
-    private void shrinkRoom(BlockPos cell, CallbackInfo ci) {
-        if (handler instanceof DockAir.SharedVent vent) vent.refreshVolume();
     }
 
     @Inject(method = "clearBlob", at = @At("RETURN"))
     private void clearRoomBounds(CallbackInfo ci) {
         sableorbits$bounds = null;
-        if (handler instanceof DockAir.SharedVent vent) vent.refreshVolume();
     }
 
     @Override public boolean sableorbits$intersectsRoomBounds(BlockPos min, BlockPos max) {
