@@ -51,7 +51,9 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
     }
 
     enum LinkKind { DOCK, STEEL_TETHER, SIMULATED_ROPE }
-    record Endpoint(int part, BlockPos block) {}
+    record Endpoint(int part, BlockPos block, boolean rear) {
+        Endpoint(int part, BlockPos block) { this(part, block, false); }
+    }
     record Link(LinkKind kind, Endpoint first, Endpoint second, double length, CompoundTag details) {}
     record LiveLink(LinkKind kind, BlockPos first, BlockPos second, double length) {}
     private record Origin(int index, BlockPos position, BlockPos pivot) {}
@@ -135,11 +137,11 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
             captured.add(new Part(name, level.getStructureManager().readStructure(data.copy()), data, offset, rotation));
         }
         var links = new ArrayList<Link>();
-        var storedPositions = new HashSet<BlockPos>();
+        var storedPositions = new HashSet<Endpoint>();
         for (var live : connections(ordered, errors)) {
-            var first = endpoint(level, origins, live.first());
-            var second = endpoint(level, origins, live.second());
-            if (first == null || second == null || !storedPositions.add(live.first()) || !storedPositions.add(live.second())) {
+            var first = endpoint(level, origins, live.first(), live.second());
+            var second = endpoint(level, origins, live.second(), live.first());
+            if (first == null || second == null || !storedPositions.add(first) || !storedPositions.add(second)) {
                 errors.add("Conflicting links at " + live.first().toShortString() + " and " + live.second().toShortString() + ".");
                 continue;
             }
@@ -157,25 +159,29 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
         return errors.isEmpty() ? new StationAssembly(List.copyOf(captured), orientation, List.copyOf(links)) : null;
     }
 
-    private static @Nullable Endpoint endpoint(ServerLevel level, Map<ServerSubLevel, Origin> origins, BlockPos pos) {
+    private static @Nullable Endpoint endpoint(ServerLevel level, Map<ServerSubLevel, Origin> origins, BlockPos pos, BlockPos other) {
         var origin = origins.get(Sable.HELPER.getContaining(level, pos));
-        return origin == null ? null : new Endpoint(origin.index(), pos.subtract(origin.position()));
+        var rear = level.getBlockEntity(pos) instanceof DockingDoorTile door ? door.partner(true) : null;
+        return origin == null ? null : new Endpoint(origin.index(), pos.subtract(origin.position()),
+            rear != null && rear.getBlockPos().equals(other));
     }
 
     static List<LiveLink> connections(List<ServerSubLevel> parts, List<String> errors) {
         var result = new ArrayList<LiveLink>();
         var selected = Set.copyOf(parts);
-        var seenDocks = new HashSet<BlockPos>();
+        var seenDocks = new HashSet<Set<BlockPos>>();
         boolean simulated = ModList.get().isLoaded("simulated");
         for (var part : parts) {
             var level = part.getLevel();
             for (var holder : part.getPlot().getLoadedChunks()) {
                 for (var tile : holder.getChunk().getBlockEntities().values()) {
                     var pos = tile.getBlockPos();
-                    if (tile instanceof DockingPortTile port && port.partner() instanceof DockingPortTile peer
-                            && seenDocks.add(pos)) {
-                        seenDocks.add(peer.getBlockPos());
-                        addLive(result, errors, selected, level, LinkKind.DOCK, pos, peer.getBlockPos(), 0);
+                    if (tile instanceof DockingPortTile port) {
+                        for (var socket : port.sockets()) {
+                            var peer = socket.partner();
+                            if (peer != null && seenDocks.add(Set.of(pos, peer.getBlockPos())))
+                                addLive(result, errors, selected, level, LinkKind.DOCK, pos, peer.getBlockPos(), 0);
+                        }
                     }
                     if (tile instanceof AeronauticsDock dock && dock.sableorbits$locked())
                         errors.add("Unlock the Simulated docking connector at " + pos.toShortString()
@@ -228,7 +234,10 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
                 if (block.nbt() == null) continue;
                 var tile = block.nbt();
                 var id = tile.getString("id");
-                if (block.state().getBlock() instanceof DockingPortBlock) tile.remove("dockedPeer");
+                if (block.state().getBlock() instanceof DockingPortBlock) {
+                    tile.remove("dockedPeer");
+                    tile.remove("dockedRearPeer");
+                }
                 if (id.equals("sableorbits:station_trigger")) {
                     tile.remove("Draft");
                     tile.remove("Runtime");
@@ -325,7 +334,8 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
             var second = readEndpoint(parts, tag.getCompound("second"));
             var length = tag.getDouble("length");
             var details = tag.getCompound("details").copy();
-            if (!linked.add(first) || !linked.add(second) || !validLength(kind, length))
+            if (!linked.add(first) || !linked.add(second) || !validLength(kind, length)
+                    || kind != LinkKind.DOCK && (first.rear() || second.rear()))
                 throw new IllegalArgumentException("Conflicting or invalid assembly links.");
             if (kind == LinkKind.SIMULATED_ROPE && (!ModList.get().isLoaded("simulated") || !SimulatedAssemblyRope.valid(details)))
                 throw new IllegalArgumentException("This assembly requires Simulated and a valid Simulated rope.");
@@ -346,6 +356,7 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
     private static CompoundTag endpointTag(Endpoint endpoint) {
         var tag = new CompoundTag();
         tag.putInt("part", endpoint.part());
+        if (endpoint.rear()) tag.putBoolean("rear", true);
         tag.putLong("block", endpoint.block().asLong());
         return tag;
     }
@@ -359,7 +370,7 @@ record StationAssembly(List<StationAssembly.Part> parts, Quaterniondc orientatio
         if (block.getX() < 0 || block.getY() < 0 || block.getZ() < 0
                 || block.getX() >= size.getX() || block.getY() >= size.getY() || block.getZ() >= size.getZ())
             throw new IllegalArgumentException("An assembly link endpoint is outside its part.");
-        return new Endpoint(index, block);
+        return new Endpoint(index, block, tag.getBoolean("rear"));
     }
 
     static ListTag vectorTag(Vector3dc point) {

@@ -70,7 +70,7 @@ final class StationAssemblyPlacement {
                 var second = address(endpoints, link.second());
                 boolean connected = switch (link.kind()) {
                     case DOCK -> level.getBlockEntity(first) instanceof DockingPortTile port
-                        && level.getBlockEntity(second) instanceof DockingPortTile peer && port.restoreWorkshopLatch(peer);
+                        && level.getBlockEntity(second) instanceof DockingPortTile peer && port.restoreWorkshopLatch(peer, link.first().rear(), link.second().rear());
                     case STEEL_TETHER -> SteelTethers.restore(level, first, second, link.length());
                     case SIMULATED_ROPE -> ModList.get().isLoaded("simulated")
                         && SimulatedAssemblyRope.restore(level, first, second, link.details(), assembly.orientation(), arrival);

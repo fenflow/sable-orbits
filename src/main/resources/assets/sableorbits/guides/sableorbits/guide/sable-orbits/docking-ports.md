@@ -38,7 +38,11 @@ For cargo, put a [Docking Port I/O Extender](docking-io.md) behind each port. Fo
 
 Place the lower corner of the rim on the outside of the hull. Check the outline before placing. Size 40 occupies 4×4 blocks and leaves a 2×2 passage. Size 50 occupies 5×5 blocks and leaves a 3×3 passage.
 
-Power both rims and approach a matching door. The ships align to the nearest quarter turn and lock rotation. Once latched, the panels slide up automatically. Removing power from either rim closes both doors and releases the ships.
+Power both rims and approach a matching door from either side. The ships align to the nearest quarter turn and lock rotation. Once latched, the panels slide up automatically.
+
+To build a tunnel, put each door on its own Sable hull. A lever on the outer edge of the rim powers both faces, so a middle door can hold a neighbor on each side. Keep the passage clear. Up to 64 doors can open together. Switching off a door releases both of its connections.
+
+You keep your original gravity through the tunnel. Once you cross into the other ship, your view turns to match its deck over 20 ticks. Sneak to drop back through a floor opening.
 
 Two unpressurized cabins can connect. If an air vent tries to pressurize the passage, both cabins must hold air. A warning on the door means you need to seal the other cabin. The doors check again automatically.
 

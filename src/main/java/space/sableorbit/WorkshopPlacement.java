@@ -222,6 +222,7 @@ final class WorkshopPlacement {
             data.remove("spent");
         } else if (tile instanceof DockingPortTile) {
             data.remove("dockedPeer");
+            data.remove("dockedRearPeer");
         } else if (tile instanceof TileEntityPylonBase) {
             // Old templates have only absolute links. Never attach a copy to that original location.
             data.putInt("conCount", 0);

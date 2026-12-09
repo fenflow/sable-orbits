@@ -14,21 +14,41 @@ final class DockPassage {
     private DockPassage() {}
 
     record Arrival(BlockPos floor, boolean blocked) {}
+    private static final Arrival HOLD = new Arrival(null, true);
+    private static final Arrival CONTINUE = new Arrival(null, false);
+    private record Crossing(DockingDoorTile door, boolean rear) {}
 
-    static Arrival enter(ServerPlayer player, ServerSubLevel deck, UUID previous) {
+    static Arrival enter(ServerPlayer player, ServerSubLevel deck, UUID previous, boolean gravity) {
         var pose = deck.logicalPose();
-        var center = pose.transformPositionInverse(player.getBoundingBox().getCenter());
-        var door = atCrossing(deck, center, previous);
-        if (door == null) return new Arrival(null, false);
+        var current = GravityFrame.resolve(player);
+        var oldUp = current.up();
+        // A Sable contact can change before the collider has rotated. Use the
+        // accepted feet and the authoritative old up axis for the torso instead.
+        var feetWorld = player.position();
+        if (current.deck() != null) {
+            var local = Spacewalk.contactFeet(player, current.deck(), feetWorld);
+            if (local != null) feetWorld = current.deck().logicalPose().transformPosition(local);
+        }
+        var center = pose.transformPositionInverse(feetWorld.add(oldUp.scale(player.getBbHeight() * .5)));
+        var crossing = atCrossing(deck, center, previous);
+        if (crossing == null) return CONTINUE;
 
-        var facing = door.facing();
+        var door = crossing.door;
+        // The middle of a tunnel has oxygen but is not a new gravity frame.
+        if (door.partner(!crossing.rear) != null) return HOLD;
+        var facing = door.side(crossing.rear);
+        var origin = door.matingCenter(crossing.rear);
+        double depth = origin.subtract(center).dot(Vec3.atLowerCornerOf(facing.getNormal()));
+        // Both pressure blobs can touch a player at the seam. Require the torso
+        // to clear it by a body radius in either direction before switching.
+        if (depth < player.getBbWidth() * .5 + .04) return HOLD;
+        if (!gravity) return CONTINUE;
         var floor = facing == Direction.DOWN ? door.getBlockPos() : null;
         var up = pose.transformNormal(new Vec3(0, 1, 0));
-        if (GravityFrame.resolve(player).up().dot(up) > .99999) return new Arrival(floor, false);
+        if (oldUp.dot(up) > .99999) return new Arrival(floor, false);
 
         // Pivot around the torso instead of swinging the head through the rim.
         // A lateral entrance may need a small vertical adjustment in a 2x2 opening.
-        var origin = DockingPortBlock.matingCenter(door.getBlockPos(), door.getBlockState());
         double width = ((DockingPortBlock)door.getBlockState().getBlock()).width() - 2;
         var localFeet = alignedFeet(center, origin, facing, width, player.getBbHeight());
         var feet = pose.transformPosition(localFeet);
@@ -47,34 +67,33 @@ final class DockPassage {
         return new Vec3(center.x, y, center.z);
     }
 
-    private static DockingPortTile atCrossing(ServerSubLevel deck, Vec3 center, UUID previous) {
+    private static Crossing atCrossing(ServerSubLevel deck, Vec3 center, UUID previous) {
         var cell = BlockPos.containing(center);
         // Feet and the interior body probe can change cabins at slightly different
         // depths. Check the contiguous cells along the passage, never nearby actors.
-        var door = open(deck, cell);
-        if (pairedWith(door, previous)) return door;
+        var crossing = incoming(open(deck, cell), previous);
+        if (crossing != null) return crossing;
         for (var direction : Direction.values()) {
             for (int distance = 1; distance <= 2; distance++) {
-                door = open(deck, cell.relative(direction, distance));
-                if (door != null && door.facing().getAxis() == direction.getAxis()
-                        && pairedWith(door, previous)) return door;
+                var door = open(deck, cell.relative(direction, distance));
+                if (door != null && door.facing().getAxis() == direction.getAxis()) {
+                    crossing = incoming(door, previous);
+                    if (crossing != null) return crossing;
+                }
             }
         }
         return null;
     }
 
-    private static boolean pairedWith(DockingPortTile door, UUID previous) {
-        if (door == null || !door.open()) return false;
-        var peer = door.partner();
-        var source = peer == null ? null : peer.plot();
-        return source != null && peer.open() && previous.equals(source.getUniqueId());
+    private static Crossing incoming(DockingDoorTile door, UUID previous) {
+        if (door == null || !door.connectsTo(previous)) return null;
+        return new Crossing(door, door.partner(false) == null);
     }
 
-    private static DockingPortTile open(ServerSubLevel deck, BlockPos cell) {
+    private static DockingDoorTile open(ServerSubLevel deck, BlockPos cell) {
         var level = deck.getLevel();
         if (!level.hasChunkAt(cell) || !DockingPortBlock.openDoor(level.getBlockState(cell))) return null;
-        var door = DockingPortBlock.tileAt(level, cell);
-        return door != null && door.plot() == deck ? door : null;
+        return DockingPortBlock.tileAt(level, cell) instanceof DockingDoorTile door && door.plot() == deck ? door : null;
     }
 
     static BlockPos retainFloor(ServerPlayer player, ServerSubLevel deck, BlockPos master) {
@@ -82,8 +101,8 @@ final class DockPassage {
         var feet = deck.logicalPose().transformPositionInverse(player.position());
         if (feet.y < master.getY() - .05 || feet.y > master.getY() + 3) return null;
         var door = open(deck, BlockPos.containing(feet.x, master.getY(), feet.z));
-        return door != null && door.facing() == Direction.DOWN && door.getBlockPos().equals(master)
-            && door.partner() != null ? master : null;
+        return door != null && door.getBlockPos().equals(master) && door.facing().getAxis().isVertical()
+            && door.partner(door.facing() == Direction.UP) != null ? master : null;
     }
 
     // In deck coordinates a floor opening is one block deep. Ease feet up to the

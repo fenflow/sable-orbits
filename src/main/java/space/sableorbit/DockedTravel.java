@@ -261,13 +261,13 @@ public final class DockedTravel {
             UUID root = info.getUUID("root");
             if (!roots.contains(root)) continue;
             for (var holder : plot.getPlot().getLoadedChunks()) for (var actor : ChunkEquipment.of(holder.getChunk()).docks()) {
-                var connection = DockLatches.connection(plot, actor);
-                if (connection == null) continue;
-                var peerInfo = Stations.info(connection.peer());
-                if (!peerInfo.hasUUID("root")) continue;
-                var peer = peerInfo.getUUID("root");
-                if (peer.equals(root) || !roots.contains(peer)) continue;
-                edges.merge(Edge.between(root, peer), connection.latched(), Boolean::logicalOr);
+                for (var connection : DockLatches.connections(plot, actor)) {
+                    var peerInfo = Stations.info(connection.peer());
+                    if (!peerInfo.hasUUID("root")) continue;
+                    var peer = peerInfo.getUUID("root");
+                    if (peer.equals(root) || !roots.contains(peer)) continue;
+                    edges.merge(Edge.between(root, peer), connection.latched(), Boolean::logicalOr);
+                }
             }
         }
         var previous = lastLatches.get(leader);

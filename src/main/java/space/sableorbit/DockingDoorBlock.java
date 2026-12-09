@@ -31,10 +31,9 @@ final class DockingDoorBlock extends DockingPortBlock implements ILookOverlay {
     private static final MapCodec<DockingPortBlock> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         Codec.intRange(4, 5).fieldOf("width").forGetter(DockingPortBlock::width), propertiesCodec()
     ).apply(instance, (width, properties) -> new DockingDoorBlock(width * 10, properties)));
+    // Both faces can mate. Recess only Sable's hull collisions, leaving player collision intact.
     private static final VoxelShape[] PHYSICS = {
-        box(0, 1, 0, 16, 16, 16), box(0, 0, 0, 16, 15, 16),
-        box(0, 0, 1, 16, 16, 16), box(0, 0, 0, 16, 16, 15),
-        box(1, 0, 0, 16, 16, 16), box(0, 0, 0, 15, 16, 16)
+        box(1, 0, 0, 15, 16, 16), box(0, 1, 0, 16, 15, 16), box(0, 0, 1, 16, 16, 15)
     };
 
     DockingDoorBlock(int size) { super(size); registerDefaultState(defaultBlockState().setValue(OPEN, false)); }
@@ -61,7 +60,7 @@ final class DockingDoorBlock extends DockingPortBlock implements ILookOverlay {
     }
 
     @Override public VoxelShape getSubLevelCollisionShape(BlockGetter level, BlockState state) {
-        return openDoor(state) ? Shapes.empty() : PHYSICS[state.getValue(FACING).get3DDataValue()];
+        return openDoor(state) ? Shapes.empty() : PHYSICS[state.getValue(FACING).getAxis().ordinal()];
     }
 
     @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {

@@ -22,26 +22,27 @@ final class DockLatches {
         while (!pending.isEmpty()) {
             var plot = pending.removeFirst();
             for (var holder : plot.getPlot().getLoadedChunks()) for (var actor : ChunkEquipment.of(holder.getChunk()).docks()) {
-                var connection = connection(plot, actor);
-                if (connection == null || !connection.latched() || !checked.add(connection.peer())) continue;
-                var peer = Stations.info(connection.peer());
-                if (peer.hasUUID("root") && !root.getUniqueId().equals(peer.getUUID("root"))) return true;
-                pending.addLast(connection.peer());
+                for (var connection : connections(plot, actor)) {
+                    if (!connection.latched() || !checked.add(connection.peer())) continue;
+                    var peer = Stations.info(connection.peer());
+                    if (peer.hasUUID("root") && !root.getUniqueId().equals(peer.getUUID("root"))) return true;
+                    pending.addLast(connection.peer());
+                }
             }
         }
         return false;
     }
 
-    static Connection connection(ServerSubLevel plot, Object actor) {
-        if (actor instanceof DockingPortTile port && !port.isRemoved()) {
-            var partner = port.partner();
-            var peerPlot = partner == null ? null : partner.plot();
-            if (peerPlot != null) return new Connection(peerPlot, true);
-            // A reciprocal saved link can exist while Sable is rebuilding the joint after load.
-            // It is only a restoration hint. An unlatched port cannot authorize a departure.
-            for (var saved : port.sable$getConnectionDependencies()) {
-                if (saved instanceof ServerSubLevel peer) return new Connection(peer, false);
+    static List<Connection> connections(ServerSubLevel plot, Object actor) {
+        if (actor instanceof DockingPortTile port && port.powered()) {
+            var links = new java.util.ArrayList<Connection>(2);
+            for (var socket : port.sockets()) {
+                var partner = socket.partner();
+                // Saved links are restoration hints only. Only a live constraint authorizes departure.
+                var other = partner == null ? socket.dependency(plot.getLevel()) : partner.plot();
+                if (other != null) links.add(new Connection(other, partner != null));
             }
+            return links;
         }
         if (actor instanceof AeronauticsDock dock && actor instanceof BlockEntity tile && !tile.isRemoved()) {
             var other = reciprocal(plot, tile, dock);
@@ -49,10 +50,10 @@ final class DockLatches {
                     && Sable.HELPER.getContaining(plot.getLevel(), other.getBlockPos()) instanceof ServerSubLevel otherPlot) {
                 boolean latched = dock.sableorbits$locked() && peer.sableorbits$locked()
                     && (dock.sableorbits$hasJoint() || peer.sableorbits$hasJoint());
-                return new Connection(otherPlot, latched);
+                return List.of(new Connection(otherPlot, latched));
             }
         }
-        return null;
+        return List.of();
     }
 
     private static BlockEntity reciprocal(ServerSubLevel plot, BlockEntity tile, AeronauticsDock dock) {

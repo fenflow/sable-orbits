@@ -150,7 +150,7 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
             if (orbit) {
                 next = oxygenRoom(entity, level, plots, previous);
                 if (entity instanceof ServerPlayer player && previous != null && next != null
-                        && previous.gravity > 0 && next.gravity > 0 && !player.isPassenger()
+                        && previous.gravity > 0 && !player.isPassenger()
                         && !player.isSleeping() && !player.isSpectator() && !player.getAbilities().flying
                         && (previous.arrivalFloor != null || !next.hull.equals(previous.hull))
                         && plots.getSubLevel(next.hull) instanceof ServerSubLevel deck) {
@@ -158,8 +158,8 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
                     if (next.hull.equals(previous.hull)) {
                         floor = DockPassage.retainFloor(player, deck, previous.arrivalFloor);
                     } else {
-                        var arrival = DockPassage.enter(player, deck, previous.hull);
-                        // Hold the current stance if turning here would intersect the rim.
+                        var arrival = DockPassage.enter(player, deck, previous.hull, next.gravity > 0);
+                        // The passage can still belong to the incoming hull.
                         if (arrival.blocked()) return;
                         floor = arrival.floor();
                     }
@@ -170,6 +170,8 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
         if (java.util.Objects.equals(previous, next)) return;
         if (next == null) entity.removeData(SURFACE);
         else entity.setData(SURFACE, next);
+        if (orbit && entity instanceof ServerPlayer && previous != null && next != null
+                && !previous.hull.equals(next.hull)) BodyBox.refresh(entity);
         if (orbit && entity instanceof LivingEntity living) SpaceEnvironment.measure(living);
     }
 

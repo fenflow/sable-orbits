@@ -271,7 +271,7 @@ public final class AttitudeClient {
                 start = time;
             }
             last = time;
-            float t = Mth.clamp((time - start) / 6, 0, 1);
+            float t = Mth.clamp((time - start) / 20, 0, 1);
             if (from == null || t == 1) {
                 from = null;
                 return shown = target;

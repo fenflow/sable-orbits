@@ -21,6 +21,8 @@ final class PortCoupling {
     private static final double BREAK_CAPTURE_RANGE = 5;
     final DockingPortTile first;
     private final DockingPortTile second;
+    private final DockingPortTile.Socket firstSocket;
+    private final DockingPortTile.Socket secondSocket;
     private final ServerSubLevel firstPlot;
     private final ServerSubLevel secondPlot;
     private final Direction firstFacing;
@@ -33,20 +35,18 @@ final class PortCoupling {
     private PhysicsConstraintHandle joint;
     private boolean jointRotationLocked;
 
-    PortCoupling(DockingPortTile first, ServerSubLevel firstPlot, DockingPortTile second, @Nullable ServerSubLevel secondPlot) {
-        this(first, firstPlot, second, secondPlot, null);
-    }
-
-    PortCoupling(DockingPortTile first, ServerSubLevel firstPlot, DockingPortTile second, @Nullable ServerSubLevel secondPlot,
-                 @Nullable Quaterniondc restoredRotation) {
-        this.first = first;
-        this.second = second;
+    PortCoupling(DockingPortTile.Socket a, ServerSubLevel firstPlot, DockingPortTile.Socket b,
+                 @Nullable ServerSubLevel secondPlot, @Nullable Quaterniondc restoredRotation) {
+        firstSocket = a;
+        secondSocket = b;
+        first = a.tile();
+        second = b.tile();
         this.firstPlot = firstPlot;
         this.secondPlot = secondPlot;
-        firstFacing = first.facing();
-        secondFacing = second.facing();
-        firstAnchor = first.localCenter();
-        secondAnchor = second.localCenter();
+        firstFacing = first.side(a.rear);
+        secondFacing = second.side(b.rear);
+        firstAnchor = first.localCenter(a.rear);
+        secondAnchor = second.localCenter(b.rear);
         firstAxis = axis(firstFacing);
         secondAxis = axis(secondFacing.getOpposite());
         mountedRotation = restoredRotation == null || first.door() ? nearestOpposingRotation() : new Quaterniond(restoredRotation);
@@ -85,7 +85,8 @@ final class PortCoupling {
     DockingPortTile other(DockingPortTile tile) { return tile == first ? second : first; }
 
     boolean valid() {
-        return first.powered() && second.powered() && first.facing() == firstFacing && second.facing() == secondFacing
+        return first.powered() && second.powered() && first.side(firstSocket.rear) == firstFacing
+            && second.side(secondSocket.rear) == secondFacing
             && first.plot() == firstPlot && second.plot() == secondPlot;
     }
 
@@ -145,6 +146,10 @@ final class PortCoupling {
                 new RotaryConstraintConfiguration(firstAnchor, secondAnchor, firstAxis, secondAxis));
         if (replacement == null || !replacement.isValid()) return false;
         if (joint != null && joint.isValid()) joint.remove();
+        if (first instanceof DockingDoorTile a && second instanceof DockingDoorTile b) {
+            a.invalidateChain();
+            b.invalidateChain();
+        }
         joint = replacement;
         jointRotationLocked = rotationLocked;
         pipeline.wakeUp(firstPlot);
@@ -153,28 +158,26 @@ final class PortCoupling {
     }
 
     void savePeers() {
-        first.savePeer(second, jointRotationLocked ? mountedRotation : null);
-        second.savePeer(first, jointRotationLocked ? new Quaterniond(mountedRotation).conjugate() : null);
+        firstSocket.savePeer(secondSocket, jointRotationLocked ? mountedRotation : null);
+        secondSocket.savePeer(firstSocket, jointRotationLocked ? new Quaterniond(mountedRotation).conjugate() : null);
     }
 
     void release() {
         suspend();
-        if (first instanceof DockingDoorTile a && second instanceof DockingDoorTile b) {
-            a.command(false, false);
-            b.command(false, false);
-        }
-        first.clearPeer();
-        second.clearPeer();
+        firstSocket.clearPeer();
+        secondSocket.clearPeer();
     }
 
     void suspend() {
+        // During unload, release the air graph without changing blocks on a removed body.
+        if (joint != null && first instanceof DockingDoorTile a && second instanceof DockingDoorTile b) {
+            a.invalidateChain();
+            b.invalidateChain();
+        }
         if (joint != null && joint.isValid()) joint.remove();
         joint = null;
-        // Sable can remove the native body before unloading its block entities.
-        // Drop transient air here, but let loaded controllers close on their own tick.
-        if (first.door()) DockAir.disconnect(firstPlot.getLevel(), first.getBlockPos());
-        first.forgetCoupling(this);
-        second.forgetCoupling(this);
+        firstSocket.forget(this);
+        secondSocket.forget(this);
     }
 
     void pull(ServerSubLevel plot, RigidBodyHandle firstBody, double step) {
@@ -219,7 +222,11 @@ final class PortCoupling {
         }
     }
 
-    private Vector3d displacement() { return second.worldCenter(secondPlot).sub(first.worldCenter(firstPlot)); }
+    private Vector3d displacement() {
+        var target = new Vector3d(secondAnchor);
+        if (secondPlot != null) secondPlot.logicalPose().transformPosition(target);
+        return target.sub(firstPlot.logicalPose().transformPosition(firstAnchor, new Vector3d()));
+    }
 
     private Vector3d turnError() {
         Quaterniond error;
