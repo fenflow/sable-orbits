@@ -46,7 +46,7 @@ Right-click a block with the thruster item to point its nozzle toward the clicke
 
 Feed liquid propellant into the face opposite the nozzle. Each rear section of a wide engine reaches the same tanks. Connect automation to the rear of a solid engine or right-click its rear with compatible solid fuel. A matching [fuselage](liquid-fuselages.md) can feed a liquid engine, and a [solid magazine](solid-fuselages.md) can feed a solid engine.
 
-Apply redstone beside any section to fire. Both halves of a dual-fluid engine must have enough propellant. Put the signal on a toggle you can reach so you can coast and stop spending fuel once the ship reaches orbit.
+Apply redstone beside any section to fire. The strongest signal sets liquid thrust and fuel use. A strength of 5 gives one-third power and 15 gives full power. Solid engines always burn at full power while the signal is on. Both halves of a dual-fluid engine must have enough propellant. Put the signal on a toggle you can reach so you can coast and stop spending fuel once the ship reaches orbit.
 
 ## Match each engine to its propellant
 

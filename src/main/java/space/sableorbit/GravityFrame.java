@@ -52,11 +52,20 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
         NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "sableorbits");
 
     // A negative scalar denotes a planetary floor. Zero denotes disabled station gravity.
-    private record Surface(UUID hull, Direction face, float gravity) {}
+    private record Surface(UUID hull, Direction face, float gravity, BlockPos arrivalFloor) {
+        Surface(UUID hull, Direction face, float gravity) { this(hull, face, gravity, null); }
+    }
     private static final Supplier<AttachmentType<Surface>> SURFACE = TYPES.register("supporting_surface", () ->
         AttachmentType.builder(() -> new Surface(new UUID(0, 0), Direction.UP, 0)).sync(StreamCodec.of(
-            (buf, s) -> { buf.writeUUID(s.hull); buf.writeEnum(s.face); buf.writeFloat(s.gravity); },
-            buf -> new Surface(buf.readUUID(), buf.readEnum(Direction.class), buf.readFloat()))).build());
+            (buf, s) -> {
+                buf.writeUUID(s.hull);
+                buf.writeEnum(s.face);
+                buf.writeFloat(s.gravity);
+                buf.writeBoolean(s.arrivalFloor != null);
+                if (s.arrivalFloor != null) buf.writeBlockPos(s.arrivalFloor);
+            },
+            buf -> new Surface(buf.readUUID(), buf.readEnum(Direction.class), buf.readFloat(),
+                buf.readBoolean() ? buf.readBlockPos() : null))).build());
     private static final Supplier<AttachmentType<Vents>> VENTS = TYPES.register("vent_rooms", () ->
         AttachmentType.builder(Vents::new).build());
 
@@ -111,6 +120,16 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
         return surface == null ? 0 : Math.max(0, surface.gravity);
     }
 
+    public static double arrivalSpeed(LivingEntity entity, double speed) {
+        if (!(entity instanceof Player player) || player.isShiftKeyDown() || player.getAbilities().flying) return speed;
+        var surface = player.getExistingDataOrNull(SURFACE);
+        if (surface == null || surface.arrivalFloor == null) return speed;
+        var deck = resolve(player).deck;
+        if (deck == null) return speed;
+        var feet = deck.logicalPose().transformPositionInverse(player.position());
+        return DockPassage.support(speed, surface.arrivalFloor.getY() + 1 - feet.y);
+    }
+
     /** The server owns both room membership and the identity of the floor used during a jump. */
     public static void update(Entity entity) {
         if (!(entity.level() instanceof ServerLevel level) || !(entity instanceof LivingEntity || nonliving(entity))) return;
@@ -128,8 +147,25 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
         var plots = SubLevelContainer.getContainer(level);
         Surface next = null;
         if (!unsupported && plots != null && plots.getLoadedCount() != 0 && Sable.HELPER.getContaining(entity) == null) {
-            if (orbit) next = oxygenRoom(entity, level, plots, previous);
-            else if (!Orbit.inOrbit(level)) next = floor(entity, plots, previous);
+            if (orbit) {
+                next = oxygenRoom(entity, level, plots, previous);
+                if (entity instanceof ServerPlayer player && previous != null && next != null
+                        && previous.gravity > 0 && next.gravity > 0 && !player.isPassenger()
+                        && !player.isSleeping() && !player.isSpectator() && !player.getAbilities().flying
+                        && (previous.arrivalFloor != null || !next.hull.equals(previous.hull))
+                        && plots.getSubLevel(next.hull) instanceof ServerSubLevel deck) {
+                    BlockPos floor;
+                    if (next.hull.equals(previous.hull)) {
+                        floor = DockPassage.retainFloor(player, deck, previous.arrivalFloor);
+                    } else {
+                        var arrival = DockPassage.enter(player, deck, previous.hull);
+                        // Hold the current stance if turning here would intersect the rim.
+                        if (arrival.blocked()) return;
+                        floor = arrival.floor();
+                    }
+                    if (floor != null) next = new Surface(next.hull, next.face, next.gravity, floor);
+                }
+            } else if (!Orbit.inOrbit(level)) next = floor(entity, plots, previous);
         }
         if (java.util.Objects.equals(previous, next)) return;
         if (next == null) entity.removeData(SURFACE);
@@ -147,8 +183,11 @@ public record GravityFrame(SubLevel deck, Direction localUp, boolean artificial,
             tick = level.getGameTime();
             byDeck.values().forEach(List::clear);
             for (var blob : AtmosphereHandler.blobsOf(level)) {
-                if (!(blob.provider() instanceof TileEntityAirPump vent) || vent.isRemoved() || !blob.hasFluid(Fluids.OXYGEN)) continue;
-                var deck = Sable.HELPER.getContaining(vent);
+                if (!blob.hasFluid(Fluids.OXYGEN)) continue;
+                SubLevel deck;
+                if (blob.provider() instanceof TileEntityAirPump vent && !vent.isRemoved()) deck = Sable.HELPER.getContaining(vent);
+                else if (blob.provider() instanceof DockAir.SharedVent) deck = Sable.HELPER.getContaining(level, blob.getRootPosition());
+                else continue;
                 if (deck != null) byDeck.computeIfAbsent(deck, unused -> new ArrayList<>()).add(blob);
             }
             byDeck.values().removeIf(List::isEmpty);

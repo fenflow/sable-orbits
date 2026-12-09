@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
+class DockingPortTile extends BlockEntity implements BlockEntitySubLevelActor {
     private static final double CAPTURE_RANGE = 4;
     private static final int RESTORE_GRACE_TICKS = 80;
 
@@ -40,7 +40,11 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
     private long resolveDeadline = Long.MIN_VALUE;
 
     DockingPortTile(BlockPos pos, BlockState state) {
-        super(DockingPorts.PORT_ENTITY.get(), pos, state);
+        this(DockingPorts.PORT_ENTITY.get(), pos, state);
+    }
+
+    DockingPortTile(net.minecraft.world.level.block.entity.BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
     }
 
     static void serverTick(Level level, BlockPos pos, BlockState state, DockingPortTile tile) {
@@ -54,7 +58,7 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
 
     boolean powered() {
         var state = getBlockState();
-        return !isRemoved() && state.getBlock() instanceof DockingPortBlock && state.getValue(DockingPortBlock.SECTION) == 0
+        return !isRemoved() && state.getBlock() instanceof DockingPortBlock block && state.getValue(block.sectionProperty()) == 0
             && state.getValue(DockingPortBlock.POWERED);
     }
 
@@ -85,12 +89,17 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
         return coupling != null && coupling.docked() ? coupling.other(this) : null;
     }
 
-    boolean rotationLocked() { return !rotationUnlocked; }
+    boolean door() { return this instanceof DockingDoorTile; }
+    boolean open() { return false; }
+    List<BlockPos> aperture() { return List.of(); }
+
+    boolean rotationLocked() { return door() || !rotationUnlocked; }
 
     boolean latchRotationLocked() { return coupling != null && coupling.docked() && coupling.rotationLocked(); }
 
     boolean setRotationLocked(boolean locked) {
         if (!(level instanceof ServerLevel server)) return false;
+        if (door() && !locked) return false;
         if (rotationLocked() == locked) return true;
         rotationUnlocked = !locked;
         if (coupling != null && !coupling.refreshRotation(server)) {
@@ -280,7 +289,7 @@ final class DockingPortTile extends BlockEntity implements BlockEntitySubLevelAc
 
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
-        rotationUnlocked = tag.getBoolean("rotationUnlocked");
+        rotationUnlocked = !door() && tag.getBoolean("rotationUnlocked");
         var peer = tag.getCompound("dockedPeer");
         savedPeer = peer.contains("pos", Tag.TAG_LONG)
             ? new Address(BlockPos.of(peer.getLong("pos")), peer.hasUUID("plot") ? peer.getUUID("plot") : null) : null;

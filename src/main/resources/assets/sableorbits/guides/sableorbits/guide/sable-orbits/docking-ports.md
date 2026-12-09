@@ -7,6 +7,8 @@ item_ids:
   - sableorbits:docking_port_10
   - sableorbits:docking_port_15
   - sableorbits:docking_port_20
+  - sableorbits:docking_door_40
+  - sableorbits:docking_door_50
 ---
 
 > Notice: This item isn't documented on wiki. It's usage have been extrapolated from code by an AI. Information can be incorrect. This entry will be rewritten by a human in the future.
@@ -31,3 +33,15 @@ Docking ports latch two physical Sable hulls, or one moving hull to a port mount
 4. Remove power from either side to release the latch.
 
 For cargo, put a [Docking Port I/O Extender](docking-io.md) behind each port. For native NTM Space Landing Capsules and Drop Pods, use a separate [Orbital Station Port](../space/station-berths.md) as their rocket berth.
+
+## Docking doors
+
+Place the lower corner of the rim on the outside of the hull. Check the outline before placing. Size 40 occupies 4×4 blocks and leaves a 2×2 passage. Size 50 occupies 5×5 blocks and leaves a 3×3 passage.
+
+Power both rims and approach a matching door. The ships align to the nearest quarter turn and lock rotation. Once latched, the panels slide up automatically. Removing power from either rim closes both doors and releases the ships.
+
+Two unpressurized cabins can connect. If an air vent tries to pressurize the passage, both cabins must hold air. A warning on the door means you need to seal the other cabin. The doors check again automatically.
+
+<Recipe id="sableorbits:docking_door_40" fallbackText="" />
+
+<Recipe id="sableorbits:docking_door_50" fallbackText="" />

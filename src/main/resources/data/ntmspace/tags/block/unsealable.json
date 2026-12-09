@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:iron_bars",
+    "sableorbits:rocket_engine",
+    "sableorbits:rocket_fuselage",
+    "sableorbits:reaction_wheel",
+    "sableorbits:reaction_wheel_15",
+    "sableorbits:reaction_wheel_20"
+  ]
+}

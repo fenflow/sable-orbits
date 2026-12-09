@@ -10,6 +10,8 @@
     "sableorbits:docking_port_10",
     "sableorbits:docking_port_15",
     "sableorbits:docking_port_20",
+    "sableorbits:docking_door_40",
+    "sableorbits:docking_door_50",
     "sableorbits:docking_port_io_extender",
     "sableorbits:steel_tether_anchor"
   ]

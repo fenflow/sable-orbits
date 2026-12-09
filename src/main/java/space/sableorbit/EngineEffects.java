@@ -77,6 +77,7 @@ final class EngineEffects {
             }
             if (loop != null) {
                 loop.updatePosition((float)worldCenter.x, (float)worldCenter.y, (float)worldCenter.z);
+                loop.updateVolume(tile.power());
                 loop.keepAlive();
             }
         }
@@ -119,6 +120,7 @@ final class EngineEffects {
 
     private static int emit(ClientLevel level, Emission emission, boolean atmosphere, int perEngine, int budget) {
         var tile = emission.engine;
+        if (tile.power() < 1 && level.random.nextFloat() >= tile.power()) return 0;
         var deck = emission.deck;
         var part = tile.engine();
         var bells = EnginePlume.bells(part);
@@ -187,7 +189,7 @@ final class EngineEffects {
             float pulse = (float)(1 + .08 * Math.sin(time * 1.7 + 17 * bell.x() + 7 * bell.z()));
             pose.pushPose();
             pose.translate(offset.x, offset.y - .12 * radius, offset.z);
-            RocketFlare.submit(pose, sink, localCamera, 3 * radius * pulse, color.r(), color.g(), color.b());
+            RocketFlare.submit(pose, sink, localCamera, 3 * radius * pulse * tile.power(), color.r(), color.g(), color.b());
             pose.popPose();
         }
         sink.flush(buffers, tile.getLevel());

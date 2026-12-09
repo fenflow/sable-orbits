@@ -28,6 +28,10 @@ final class DockingPorts {
     static final Supplier<DockingPortBlock> PORT_10 = BLOCKS.register("docking_port_10", () -> new DockingPortBlock(10));
     static final Supplier<DockingPortBlock> PORT_15 = BLOCKS.register("docking_port_15", () -> new DockingPortBlock(15));
     static final Supplier<DockingPortBlock> PORT_20 = BLOCKS.register("docking_port_20", () -> new DockingPortBlock(20));
+    static final Supplier<DockingDoorBlock> DOOR_40 = BLOCKS.register("docking_door_40", () -> new DockingDoorBlock(40));
+    static final Supplier<DockingDoorBlock> DOOR_50 = BLOCKS.register("docking_door_50", () -> new DockingDoorBlock(50));
+    static final Supplier<BlockEntityType<DockingDoorTile>> DOOR_ENTITY = TYPES.register("docking_door",
+        () -> BlockEntityType.Builder.of(DockingDoorTile::new, DOOR_40.get(), DOOR_50.get()).build(null));
     static final Supplier<DockingPortExtenderBlock> EXTENDER = BLOCKS.register("docking_port_io_extender", DockingPortExtenderBlock::new);
     static final Supplier<BlockEntityType<DockingPortTile>> PORT_ENTITY = TYPES.register("docking_port",
         () -> BlockEntityType.Builder.of(DockingPortTile::new, PORT_10.get(), PORT_15.get(), PORT_20.get()).build(null));
@@ -37,6 +41,8 @@ final class DockingPorts {
     private static final Supplier<BlockItem> PORT_10_ITEM = ITEMS.registerSimpleBlockItem("docking_port_10", PORT_10);
     private static final Supplier<BlockItem> PORT_15_ITEM = ITEMS.registerSimpleBlockItem("docking_port_15", PORT_15);
     private static final Supplier<BlockItem> PORT_20_ITEM = ITEMS.registerSimpleBlockItem("docking_port_20", PORT_20);
+    private static final Supplier<BlockItem> DOOR_40_ITEM = ITEMS.registerSimpleBlockItem("docking_door_40", DOOR_40);
+    private static final Supplier<BlockItem> DOOR_50_ITEM = ITEMS.registerSimpleBlockItem("docking_door_50", DOOR_50);
     private static final Supplier<BlockItem> EXTENDER_ITEM = ITEMS.register("docking_port_io_extender", () ->
         new BlockItem(EXTENDER.get(), new Item.Properties()) {
             @Override public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
@@ -56,6 +62,8 @@ final class DockingPorts {
             event.accept(PORT_10_ITEM.get());
             event.accept(PORT_15_ITEM.get());
             event.accept(PORT_20_ITEM.get());
+            event.accept(DOOR_40_ITEM.get());
+            event.accept(DOOR_50_ITEM.get());
             event.accept(EXTENDER_ITEM.get());
         });
         bus.addListener((RegisterCapabilitiesEvent event) -> {

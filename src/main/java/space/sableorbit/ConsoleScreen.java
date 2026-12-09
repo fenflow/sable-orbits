@@ -48,6 +48,7 @@ public final class ConsoleScreen extends AbstractContainerScreen<ConsoleInventor
         event.enqueueWork(RocketPlacementOutline::init);
     }
     @SubscribeEvent public static void engines(net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterRenderers e) {
+        e.registerBlockEntityRenderer(DockingPorts.DOOR_ENTITY.get(), ctx -> new DockingDoorRenderer());
         e.registerBlockEntityRenderer(Engines.TILE.get(),ctx -> new EngineRenderer());
         e.registerBlockEntityRenderer(Engines.WHEEL_TILE.get(), ctx -> new ReactionWheelRenderer(ctx.getBlockRenderDispatcher()));
         e.registerBlockEntityRenderer(Fuselages.TILE.get(), ctx -> new FuselageRenderer());

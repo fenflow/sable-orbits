@@ -49,7 +49,6 @@ public final class BodyClearance {
     }
 
     public static boolean fits(Player player, Pose stance, BodyBox current) {
-        var level = player.level();
         var dimensions = player.getDimensions(stance);
         var feet = player.position();
         var frame = GravityFrame.resolve(player);
@@ -61,9 +60,14 @@ public final class BodyClearance {
                 if (local != null) feet = frame.deck().logicalPose().transformPosition(local);
             }
         }
-        var upright = dimensions.makeBoundingBox(feet).deflate(.001);
-        var candidate = BodyBox.at(upright, feet, new Quaternionf(current.rotation()),
-            current.pivotHeight() == 0 ? 0 : dimensions.eyeHeight());
+        return fitsAt(player, stance, feet, new Quaternionf(current.rotation()),
+            current.pivotHeight() == 0 ? 0 : dimensions.eyeHeight(), frame.deck());
+    }
+
+    static boolean fitsAt(Player player, Pose stance, Vec3 feet, Quaternionf rotation, float pivot, SubLevel support) {
+        var level = player.level();
+        var upright = player.getDimensions(stance).makeBoundingBox(feet).deflate(.001);
+        var candidate = BodyBox.at(upright, feet, rotation, pivot);
         var center = candidate.getCenter();
         var scratch = ((LevelExtension)level).sable$getJOMLSink();
         var body = new OrientedBoundingBox3d(center.x, center.y, center.z, upright.getXsize(), upright.getYsize(),
@@ -76,7 +80,6 @@ public final class BodyClearance {
         if (border.isInsideCloseToBorder(player, candidate) && (candidate.minX < border.getMinX() ||
             candidate.maxX > border.getMaxX() || candidate.minZ < border.getMinZ() || candidate.maxZ > border.getMaxZ())) return false;
 
-        var support = frame.deck();
         if (support != null && blockedInPlot(player, support, candidate, body, obstacle, separation)) return false;
         for (var plot : Sable.HELPER.getAllIntersecting(level, new BoundingBox3d(candidate)))
             if (plot != support && blockedInPlot(player, plot, candidate, body, obstacle, separation)) return false;

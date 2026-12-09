@@ -13,7 +13,7 @@ import net.minecraft.world.phys.*;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 final class ExhaustBlast {
-    static void apply(ServerLevel level, EngineTile engine, SubLevel source, double impulse) {
+    static void apply(ServerLevel level, EngineTile engine, SubLevel source, double impulse, double power) {
         var bounds = engine.bounds();
         var facing = engine.nozzle();
         var axis = Vec3.atLowerCornerOf(facing.getNormal());
@@ -42,7 +42,7 @@ final class ExhaustBlast {
                 var entry = box.contains(start) ? start : box.clip(start, start.add(axis.scale(range))).orElse(null);
                 if (entry == null || clip(level, start, entry).getType() == HitResult.Type.BLOCK) continue;
                 entity.igniteForSeconds(4);
-                var push = axis.scale(.45 * (1 - .65 * start.distanceTo(entry) / range));
+                var push = axis.scale(.45 * power * (1 - .65 * start.distanceTo(entry) / range));
                 entity.push(push.x, push.y, push.z);
                 entity.hurtMarked = true;
             }

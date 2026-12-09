@@ -8,7 +8,7 @@
   "mixins": [
     "FallingStationSpawnMixin", "FallingStationImpactMixin", "TemplatePaletteAccess", "WorkshopStructureSaveMixin", "WorkshopVanillaLootMixin", "WorkshopCrateLootMixin", "WorkshopNukeShockMixin", "TriggerDisguiseHardnessMixin", "StationSightMixin", "AssemblyHoldingAccess",
     "HbmVntImpulseMixin", "HbmLargeBlastImpulseMixin", "HbmNuclearBlastMixin", "HbmBalefireBlastMixin", "BlackHoleFractureMixin", "RemovedHullHeatMapMixin",
-    "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "AttitudeMovementMixin",
+    "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "VentVolumeMixin", "AttitudeMovementMixin",
     "BodyGeometryMixin", "BodyCollisionMixin", "DeckTravelMixin", "DeckMoveControlMixin", "DeckNavigationMixin", "DeckPathBoundsMixin", "DeckBoatMixin", "SeatDismountMixin",
     "OrbitEntityMixin", "ServerAccess", "OrbitLevelLookupMixin", "ParkingUnloadsMixin", "VoidTerrainMixin", "StationAddressMixin", "EvaFrictionMixin", "EvaPlayerMixin", "EvaPacketMixin",
     "SnowballOriginMixin", "PlayerDropMixin", "FlightVelocityMixin", "FlightRollbackTravelMixin", "FlightRollbackJoinMixin", "FlightRollbackMountMixin", "TransferChunkAccess",

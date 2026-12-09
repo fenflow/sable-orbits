@@ -67,7 +67,7 @@ abstract class DeckTravelMixin {
             original.call(entity, x, y, z);
             return;
         }
-        var world = axes.get().transform(new Vector3d(x, y, z));
+        var world = axes.get().transform(new Vector3d(x, GravityFrame.arrivalSpeed(entity, y), z));
         original.call(entity, world.x, world.y, world.z);
     }
 }

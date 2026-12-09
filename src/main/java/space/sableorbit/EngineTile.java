@@ -40,7 +40,9 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     private int liquidBurnRate;
     private SolidInput solidInput;
     private int solid;
-    private boolean burning;
+    private int throttle;
+    // Prepaid fifteenths of one unit in each liquid tank, shared across throttle changes.
+    private int liquidCredit;
     private boolean transferBurn;
     private int transferCost;
     private net.minecraft.network.chat.Component transferError;
@@ -64,7 +66,8 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     }
     RocketPart engine() { return engine; }
     boolean isMaster() { return offset.equals(BlockPos.ZERO); }
-    boolean isBurning() { return burning || transferBurn; }
+    boolean isBurning() { return throttle > 0 || transferBurn; }
+    float power() { return transferBurn ? 1f : throttle / 15f; }
     boolean transferBurn() { return transferBurn; }
     int transferCost() { return transferCost; }
     List<BlockPos> cells() { return cells; }
@@ -91,7 +94,7 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     @Override public int endBurn() { return setTransferBurn(false); }
     private int setTransferBurn(boolean active) {
         transferBurn = active;
-        burning = false;
+        throttle = 0;
         setChanged();
         if (level != null) level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
         return 20;
@@ -107,7 +110,11 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
         // The mesh's +Y end mounts against the back of the occupied volume.
         return bounds.getCenter().add(Vec3.atLowerCornerOf(facing.getNormal()).scale((engine.height() - length) * 0.5));
     }
-    @Override public CompoundTag getUpdateTag(HolderLookup.Provider p) { var tag=saveWithoutMetadata(p);tag.putBoolean("burning",burning);return tag; }
+    @Override public CompoundTag getUpdateTag(HolderLookup.Provider provider) {
+        var tag = saveWithoutMetadata(provider);
+        tag.putByte("throttle", (byte)throttle);
+        return tag;
+    }
     @Override public net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket getUpdatePacket() {
         return net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket.create(this);
     }
@@ -302,46 +309,61 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
             if (station == null || station.state == com.ntmspace.orbit.OrbitalStation.StationState.ARRIVING) endBurn();
             else return;
         }
-        boolean active = burn(server);
-        if(burning!=active && !isRemoved()) {
-            burning=active;
+        int next = burn(server);
+        if (throttle != next && !isRemoved()) {
+            throttle = next;
             level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
         }
     }
-    private boolean burn(ServerLevel server) {
-        if (OrbitSpaces.unoccupied(server)) return false;
+    private int burn(ServerLevel server) {
+        if (OrbitSpaces.unoccupied(server)) return 0;
         if (Math.floorMod(server.getGameTime() + worldPosition.hashCode(), 20) == 0) {
             for (var cell : cells) {
                 if (server.hasChunkAt(cell) && !(server.getBlockEntity(cell) instanceof EngineTile section && section.master() == this)) {
                     dismantle(true);
-                    return false;
+                    return 0;
                 }
             }
         }
         if (tanks.length == 0) {
-            if (!"SOLID".equals(engine.fuel()) || solid < SOLID_BURN_PER_TICK) return false;
-        } else {
-            for (var tank : tanks) if (tank.getFill() < liquidBurnRate) return false;
+            if (solidInput == null || solid < SOLID_BURN_PER_TICK) return 0;
+        } else if (liquidCredit < liquidBurnRate) {
+            for (var tank : tanks) if (tank.getFill() == 0) return 0;
         }
-        if (cells.stream().noneMatch(server::hasNeighborSignal) || Hooks.passengerInTransfer(server, worldPosition)) return false;
-        if (tanks.length == 0) solid -= SOLID_BURN_PER_TICK;
-        else for (var tank : tanks) tank.setFill(tank.getFill() - liquidBurnRate);
+        int signal = 0;
+        for (var cell : cells) {
+            signal = Math.max(signal, server.getBestNeighborSignal(cell));
+            if (signal == 15 || (signal > 0 && solidInput != null)) break;
+        }
+        if (signal == 0 || Hooks.passengerInTransfer(server, worldPosition)) return 0;
+        if (tanks.length == 0) {
+            signal = 15;
+            solid -= SOLID_BURN_PER_TICK;
+        } else {
+            int due = liquidBurnRate * signal - liquidCredit;
+            int cost = (due + 14) / 15;
+            for (var tank : tanks) if (tank.getFill() < cost) return 0;
+            for (var tank : tanks) tank.setFill(tank.getFill() - cost);
+            liquidCredit = cost * 15 - due;
+        }
         setChanged();
         var ship=Sable.HELPER.getContaining(level,worldPosition);
-        double impulse = engine.getThrust() * PHYSICAL_THRUST_SCALE / 20.0;
+        double power = signal / 15.0;
+        double impulse = engine.getThrust() * PHYSICAL_THRUST_SCALE / 20.0 * power;
         if (ship instanceof ServerSubLevel sub) {
             var handle = RigidBodyHandle.of(sub);
             if (handle != null && handle.isValid()) handle.applyImpulseAtPoint(bounds().getCenter(),
                 Vec3.atLowerCornerOf(nozzle().getOpposite().getNormal()).scale(impulse));
         }
-        ExhaustBlast.apply(server, this, ship, impulse);
-        return true;
+        ExhaustBlast.apply(server, this, ship, impulse, power);
+        return signal;
     }
     @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.saveAdditional(tag,provider);
         if (engine != null) tag.putString("engine",engine.id());
         tag.putLong("offset",offset.asLong());
         tag.putInt("solid",solid);
+        if (liquidCredit != 0) tag.putByte("liquidCredit", (byte)liquidCredit);
         if (transferBurn) tag.putBoolean("transferBurn", true);
         if (solidInput != null && !solidInput.getItem(0).isEmpty()) {
             tag.put("solidInput", solidInput.getItem(0).save(provider));
@@ -350,7 +372,8 @@ final class EngineTile extends BlockEntity implements IFluidStandardReceiverMK2,
     }
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.loadAdditional(tag,provider);
-        burning=tag.getBoolean("burning");
+        throttle = Math.clamp(tag.getByte("throttle"), 0, 15);
+        liquidCredit = Math.clamp(tag.getByte("liquidCredit"), 0, 14);
         transferBurn=tag.getBoolean("transferBurn");
         initialize(RocketParts.get(tag.getString("engine")),BlockPos.of(tag.getLong("offset")));
         solid = Math.clamp(tag.getInt("solid"),0,CAPACITY);

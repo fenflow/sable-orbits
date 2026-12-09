@@ -96,6 +96,15 @@ public final class Attitude {
         return new Quaternionf().lookAlong(tangent.normalize().scale(-1).toVector3f(), normal.toVector3f()).conjugate();
     }
 
+    /** Keep heading through a rolled port. When looking straight up the new floor
+     * normal, carry the old horizontal heading through the quarter turn instead. */
+    static Vec3 cabinHeading(Vec3 heading, Vec3 oldUp, Vec3 newUp) {
+        var tangent = heading.subtract(newUp.scale(heading.dot(newUp)));
+        if (tangent.lengthSqr() > .01) return tangent.normalize();
+        var turn = new Quaternionf().rotationTo(oldUp.toVector3f(), newUp.toVector3f());
+        return new Vec3(turn.transform(heading.toVector3f())).normalize();
+    }
+
     public static Quaternionf body(LivingEntity entity) {
         var frame = GravityFrame.resolve(entity);
         if (entity instanceof Player player) {

@@ -50,7 +50,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCollisionShape {
+class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCollisionShape {
     static final DirectionProperty FACING = BlockStateProperties.FACING;
     static final BooleanProperty POWERED = BlockStateProperties.POWERED;
     static final IntegerProperty SECTION = IntegerProperty.create("section", 0, 3);
@@ -68,11 +68,12 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
             .noOcclusion().pushReaction(PushReaction.BLOCK));
     }
 
-    private DockingPortBlock(int size, Properties properties) {
+    DockingPortBlock(int size, Properties properties) {
         super(properties);
         this.size = size;
         registerDefaultState(defaultBlockState().setValue(FACING, Direction.UP).setValue(POWERED, false)
-            .setValue(SECTION, 0).setValue(FOOTPRINT_ROTATION, Rotation.NONE));
+            .setValue(sectionProperty(), 0).setValue(FOOTPRINT_ROTATION, Rotation.NONE));
+        if (door()) return;
         for (var state : stateDefinition.getPossibleStates()) {
             if (!state.getValue(POWERED)) {
                 shapes.put(state, shape(state, 0));
@@ -88,7 +89,7 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
         double back = facing.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 0 : 8 + inset;
         double depth = 8 - inset;
         var diagonal = wide() ? sectionOffset(state, 3) : BlockPos.ZERO;
-        var offset = wide() ? sectionOffset(state, state.getValue(SECTION)) : BlockPos.ZERO;
+        var offset = wide() ? sectionOffset(state, state.getValue(sectionProperty())) : BlockPos.ZERO;
         double x = 8 + 8 * diagonal.getX() - 16 * offset.getX();
         double y = 8 + 8 * diagonal.getY() - 16 * offset.getY();
         double z = 8 + 8 * diagonal.getZ() - 16 * offset.getZ();
@@ -112,6 +113,21 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
     }
 
     int size() { return size; }
+    IntegerProperty sectionProperty() { return SECTION; }
+    boolean door() { return false; }
+    int width() { return wide() ? 2 : 1; }
+    boolean aperture(int section) { return false; }
+
+    static boolean openDoor(BlockState state) {
+        return state.getBlock() instanceof DockingDoorBlock door && door.aperture(state.getValue(door.sectionProperty()))
+            && state.getValue(BlockStateProperties.OPEN);
+    }
+
+    private static BlockState structural(BlockState state) {
+        var unpowered = state.setValue(POWERED, false);
+        return state.getBlock() instanceof DockingDoorBlock ? unpowered.setValue(BlockStateProperties.OPEN, false) : unpowered;
+    }
+
     boolean wide() { return size > 10; }
 
     static BlockPos sectionOffset(BlockState state, int section) {
@@ -122,34 +138,40 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
             case DOWN -> Direction.NORTH;
             default -> Direction.UP;
         };
-        var offset = BlockPos.ZERO.relative(across, section & 1).relative(acrossOther, section >> 1);
+        int width = ((DockingPortBlock)state.getBlock()).width();
+        var offset = BlockPos.ZERO.relative(across, section % width).relative(acrossOther, section / width);
         return facing.getAxis().isVertical() ? offset.rotate(state.getValue(FOOTPRINT_ROTATION)) : offset;
     }
 
     List<BlockPos> cells(BlockPos master, BlockState state) {
-        return wide() ? List.of(master, master.offset(sectionOffset(state, 1)), master.offset(sectionOffset(state, 2)),
-            master.offset(sectionOffset(state, 3))) : List.of(master);
+        if (!wide()) return List.of(master);
+        int count = width() * width();
+        var result = new ArrayList<BlockPos>(count);
+        for (int i = 0; i < count; i++) result.add(master.offset(sectionOffset(state, i)));
+        return result;
     }
 
     static Vec3 matingCenter(BlockPos master, BlockState state) {
-        return ((DockingPortBlock)state.getBlock()).wide()
-            ? master.getCenter().add(Vec3.atLowerCornerOf(sectionOffset(state, 3)).scale(.5)) : master.getCenter();
+        var block = (DockingPortBlock)state.getBlock();
+        int last = block.width() * block.width() - 1;
+        var center = master.getCenter().add(Vec3.atLowerCornerOf(sectionOffset(state, last)).scale(.5));
+        return block.door() ? center.relative(state.getValue(FACING), .5) : center;
     }
 
     static DockingPortTile tileAt(Level level, BlockPos pos) {
         if (!level.hasChunkAt(pos)) return null;
         var state = level.getBlockState(pos);
-        if (!(state.getBlock() instanceof DockingPortBlock)) return null;
-        int section = state.getValue(SECTION);
+        if (!(state.getBlock() instanceof DockingPortBlock block)) return null;
+        int section = state.getValue(block.sectionProperty());
         var master = pos.subtract(sectionOffset(state, section));
-        return level.hasChunkAt(master) && level.getBlockEntity(master) instanceof DockingPortTile tile && !tile.isRemoved()
-            && tile.getBlockState().setValue(POWERED, false) == state.setValue(SECTION, 0).setValue(POWERED, false) ? tile : null;
+        return level.hasChunkAt(master) && level.getBlockEntity(master) instanceof DockingPortTile tile && !tile.isRemoved() && tile.getBlockState().is(block)
+            && structural(tile.getBlockState()) == structural(state.setValue(block.sectionProperty(), 0)) ? tile : null;
     }
 
     @Override protected MapCodec<DockingPortBlock> codec() { return CODEC; }
     @Override protected RenderShape getRenderShape(BlockState state) { return RenderShape.MODEL; }
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (player.isSecondaryUseActive() || !player.getMainHandItem().isEmpty()) return InteractionResult.PASS;
+        if (door() || player.isSecondaryUseActive() || !player.getMainHandItem().isEmpty()) return InteractionResult.PASS;
         var port = tileAt(level, pos);
         if (port == null) return InteractionResult.PASS;
         if (player instanceof ServerPlayer pilot && !DockingPortMenu.open(pilot, port, pos)) return InteractionResult.FAIL;
@@ -191,7 +213,7 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
         for (int index = 0; index < cells.size(); index++) {
             var pos = cells.get(index);
             var snapshot = BlockSnapshot.create(level.dimension(), level, pos, flags);
-            if (!level.setBlock(pos, state.setValue(SECTION, index), flags)) {
+            if (!level.setBlock(pos, state.setValue(sectionProperty(), index), flags)) {
                 RocketPlacement.restore(snapshots);
                 return false;
             }
@@ -217,12 +239,12 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
 
     boolean complete(Level level, BlockPos master, BlockState state) {
         var cells = cells(master, state);
-        var unpowered = state.setValue(POWERED, false);
+        var unpowered = structural(state);
         for (int index = 0; index < cells.size(); index++) {
             var pos = cells.get(index);
             if (!level.hasChunkAt(pos)) return false;
             var current = level.getBlockState(pos);
-            if (!current.is(this) || current.setValue(POWERED, false) != unpowered.setValue(SECTION, index)) return false;
+            if (!current.is(this) || structural(current) != unpowered.setValue(sectionProperty(), index)) return false;
         }
         return true;
     }
@@ -239,7 +261,7 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
     }
 
     @Override protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        int section = state.getValue(SECTION);
+        int section = state.getValue(sectionProperty());
         var master = pos.subtract(sectionOffset(state, section));
         if (wide()) {
             for (var cell : cells(master, state)) {
@@ -257,22 +279,29 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
     }
 
     void refreshPower(ServerLevel level, BlockPos pos, BlockState state) {
-        boolean powered = (!wide() || complete(level, pos, state)) && cells(pos, state).stream().anyMatch(level::hasNeighborSignal);
+        boolean powered = false;
+        var cells = cells(pos, state);
+        for (int index = 0; index < cells.size(); index++) {
+            if (!aperture(index) && level.hasChunkAt(cells.get(index)) && level.hasNeighborSignal(cells.get(index))) {
+                powered = !wide() || complete(level, pos, state);
+                break;
+            }
+        }
         if (powered == state.getValue(POWERED) || !level.setBlock(pos, state.setValue(POWERED, powered), UPDATE_CLIENTS)) return;
-        if (powered) {
+        if (powered && !door()) {
             var center = Sable.HELPER.projectOutOfSubLevel(level, matingCenter(pos, state));
             level.playSound(null, center.x, center.y, center.z, ModDoorSounds.SLIDING_SEAL_OPEN.get(), SoundSource.BLOCKS, 1, 1);
-        } else if (level.getBlockEntity(pos) instanceof DockingPortTile port) {
+        } else if (!powered && level.getBlockEntity(pos) instanceof DockingPortTile port) {
             port.powerChanged();
         }
     }
 
     @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
         if (level instanceof ServerLevel server && !moving && !next.is(this)) {
-            int section = state.getValue(SECTION);
+            int section = state.getValue(sectionProperty());
             var master = pos.subtract(sectionOffset(state, section));
             if (server.hasChunkAt(master) && server.getBlockEntity(master) instanceof DockingPortTile port
-                    && port.getBlockState().setValue(POWERED, false) == state.setValue(SECTION, 0).setValue(POWERED, false)) {
+                    && port.getBlockState().is(this) && structural(port.getBlockState()) == structural(state.setValue(sectionProperty(), 0))) {
                 port.disconnect();
                 if (wide() && section != 0) refreshPower(server, master, port.getBlockState());
             }
@@ -285,7 +314,7 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
 
     @Override public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (wide() && level instanceof ServerLevel server) {
-            var master = pos.subtract(sectionOffset(state, state.getValue(SECTION)));
+            var master = pos.subtract(sectionOffset(state, state.getValue(sectionProperty())));
             if (complete(server, master, state)) {
                 if (!pos.equals(master) && !player.isCreative() && player.hasCorrectToolForDrops(state)) {
                     popResource(server, pos, new ItemStack(this));
@@ -299,7 +328,7 @@ final class DockingPortBlock extends BaseEntityBlock implements BlockSubLevelCol
     @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new DockingPortTile(pos, state); }
 
     @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-        return level.isClientSide || state.getValue(SECTION) != 0 ? null
+        return level.isClientSide || state.getValue(sectionProperty()) != 0 ? null
             : createTickerHelper(type, DockingPorts.PORT_ENTITY.get(), DockingPortTile::serverTick);
     }
 }

@@ -50,6 +50,7 @@ public final class AttitudeClient {
     private static float localYaw, localPitch, writtenYaw, writtenPitch, rollStep;
     private static boolean free;
     private static final WeakHashMap<Player, RemoteLook> remote = new WeakHashMap<>();
+    private static final WeakHashMap<Player, CabinTurn> cabinTurns = new WeakHashMap<>();
 
     private static final class RemoteLook {
         Quaternionf from, target;
@@ -95,6 +96,7 @@ public final class AttitudeClient {
         free = false;
         rollStep = 0;
         remote.clear();
+        cabinTurns.clear();
         resetCamera(null);
     }
 
@@ -140,7 +142,14 @@ public final class AttitudeClient {
             return false;
         }
         var basis = deckBasis(current, frame.localUp(), 1);
-        if (deck != current || floor != frame.localUp() || player.getYRot() != writtenYaw || player.getXRot() != writtenPitch) {
+        if (frame.artificial() && deck != null && deck != current && !deck.isRemoved() && deck.getLevel() == player.level()) {
+            var oldBasis = deckBasis(deck, floor, 1);
+            var heading = Attitude.forward(new Quaternionf(oldBasis).mul(Attitude.look(localYaw, 0)));
+            var tangent = Attitude.cabinHeading(heading, Attitude.up(oldBasis), Attitude.up(basis));
+            localYaw = Attitude.yaw(new Vec3(basis.transformInverse(tangent.toVector3f())));
+            deck = current;
+            floor = frame.localUp();
+        } else if (deck != current || floor != frame.localUp() || player.getYRot() != writtenYaw || player.getXRot() != writtenPitch) {
             Vec3 forward = player.getLookAngle();
             Vec3 local = new Vec3(basis.transformInverse(forward.toVector3f()));
             localYaw = Attitude.yaw(local);
@@ -177,15 +186,19 @@ public final class AttitudeClient {
         return remote.computeIfAbsent(player, p -> new RemoteLook(view)).sample(view, player.tickCount + partial);
     }
 
-    public record RenderPose(Quaternionf body, Quaternionf view, float headYaw, float headPitch, float pivot) {
+    public record RenderPose(Quaternionf body, Quaternionf view, float headYaw, float headPitch, float pivot, Vec3 offset) {
+        public RenderPose(Quaternionf body, Quaternionf view, float headYaw, float headPitch, float pivot) {
+            this(body, view, headYaw, headPitch, pivot, Vec3.ZERO);
+        }
+
         public void rotate(com.mojang.blaze3d.vertex.PoseStack stack) {
-            stack.translate(0, pivot, 0);
+            stack.translate(offset.x, pivot + offset.y, offset.z);
             stack.mulPose(body);
             stack.translate(0, -pivot, 0);
         }
 
         public Vec3 eyeOffset(float height) {
-            return Attitude.up(body).scale(height - pivot).add(0, pivot, 0);
+            return Attitude.up(body).scale(height - pivot).add(0, pivot, 0).add(offset);
         }
     }
 
@@ -202,8 +215,12 @@ public final class AttitudeClient {
     }
 
     public static RenderPose pose(LivingEntity living, float partial) {
-        if (living.isPassenger() || living.isSleeping()) return null;
+        if (living.isPassenger() || living.isSleeping()) {
+            if (living instanceof Player player) cabinTurns.remove(player);
+            return null;
+        }
         var frame = GravityFrame.resolve(living);
+        if (!frame.artificial() && living instanceof Player player) cabinTurns.remove(player);
         if (living instanceof Player player && frame.free()) {
             Quaternionf view = freeDisplay(player, partial);
             return new RenderPose(view, view, 0, 0, player.getEyeHeight());
@@ -226,7 +243,46 @@ public final class AttitudeClient {
         Vec3 local = new Vec3(body.transformInverse(aim.toVector3f()));
         float relativeYaw = Attitude.yaw(local), relativePitch = Attitude.pitch(local);
         var view = new Quaternionf(body).mul(Attitude.look(relativeYaw, relativePitch));
-        return new RenderPose(body, view, relativeYaw, relativePitch, 0);
+        var target = new RenderPose(body, view, relativeYaw, relativePitch, 0);
+        if (!frame.artificial()) return target;
+        var player = (Player)living;
+        return cabinTurns.computeIfAbsent(player, unused -> new CabinTurn())
+            .sample(plot.getUniqueId(), target, player.tickCount + partial, player.getBbHeight());
+    }
+
+    // Unlike a planetary slope, two cabin floors may be exactly opposite. Blend
+    // unit quaternions so the midpoint never degenerates to a zero up vector.
+    private static final class CabinTurn {
+        java.util.UUID hull;
+        RenderPose shown, from;
+        Quaternionf bodyError, viewError;
+        float start, last;
+
+        RenderPose sample(java.util.UUID nextHull, RenderPose target, float time, float height) {
+            if (!nextHull.equals(hull)) {
+                from = time - last <= 2 ? shown : null;
+                if (from != null) {
+                    // Freeze the choice of arc for a half turn. Live mouse movement
+                    // must not reverse the interpolation as the target passes 180°.
+                    bodyError = new Quaternionf(from.body).mul(new Quaternionf(target.body).conjugate());
+                    viewError = new Quaternionf(from.view).mul(new Quaternionf(target.view).conjugate());
+                }
+                hull = nextHull;
+                start = time;
+            }
+            last = time;
+            float t = Mth.clamp((time - start) / 6, 0, 1);
+            if (from == null || t == 1) {
+                from = null;
+                return shown = target;
+            }
+            float ease = t * t * (3 - 2 * t);
+            var body = new Quaternionf().slerp(bodyError, 1 - ease).mul(target.body);
+            var view = new Quaternionf().slerp(viewError, 1 - ease).mul(target.view);
+            var offset = Attitude.up(target.body).subtract(Attitude.up(body)).scale(height * .5);
+            return shown = new RenderPose(body, view, Mth.rotLerp(ease, from.headYaw, target.headYaw),
+                Mth.lerp(ease, from.headPitch, target.headPitch), 0, offset);
+        }
     }
 
     private static LocalPlayer cameraPlayer;

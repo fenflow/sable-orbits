@@ -49,7 +49,7 @@ final class PortCoupling {
         secondAnchor = second.localCenter();
         firstAxis = axis(firstFacing);
         secondAxis = axis(secondFacing.getOpposite());
-        mountedRotation = restoredRotation == null ? nearestOpposingRotation() : new Quaterniond(restoredRotation);
+        mountedRotation = restoredRotation == null || first.door() ? nearestOpposingRotation() : new Quaterniond(restoredRotation);
     }
 
     private Quaterniond nearestOpposingRotation() {
@@ -103,6 +103,7 @@ final class PortCoupling {
     void maintain(ServerLevel level) {
         if (joint != null) {
             if (!joint.isValid()) suspend();
+            else if (first instanceof DockingDoorTile door) door.checkSeal(level, (DockingDoorTile)second);
             return;
         }
         var error = displacement();
@@ -158,6 +159,10 @@ final class PortCoupling {
 
     void release() {
         suspend();
+        if (first instanceof DockingDoorTile a && second instanceof DockingDoorTile b) {
+            a.command(false, false);
+            b.command(false, false);
+        }
         first.clearPeer();
         second.clearPeer();
     }
@@ -165,6 +170,9 @@ final class PortCoupling {
     void suspend() {
         if (joint != null && joint.isValid()) joint.remove();
         joint = null;
+        // Sable can remove the native body before unloading its block entities.
+        // Drop transient air here, but let loaded controllers close on their own tick.
+        if (first.door()) DockAir.disconnect(firstPlot.getLevel(), first.getBlockPos());
         first.forgetCoupling(this);
         second.forgetCoupling(this);
     }

@@ -93,7 +93,7 @@ final class EnginePlume {
         return Math.min(bells.size(), distanceSquared <= 96 * 96 ? 12 : 4);
     }
 
-    static void render(RocketPart part, PoseStack pose, MultiBufferSource buffers, float time, int phase, double distanceSquared) {
+    static void render(RocketPart part, PoseStack pose, MultiBufferSource buffers, float time, int phase, double distanceSquared, float power) {
         int sprite = fuel(part).sprite;
         var vertices = buffers.getBuffer(PLUME);
         float width = modelWidth(part);
@@ -103,7 +103,7 @@ final class EnginePlume {
             var bell = bells.get(i * bells.size() / count);
             float radius = width * bell.radius * 0.88f;
             float pulse = (float)Math.sin(time * 1.2 + phase + 17 * bell.x + 7 * bell.z);
-            float length = (radius * 5 + width * 0.22f) * (1 + 0.07f * pulse);
+            float length = (radius * 5 + width * 0.22f) * (1 + 0.07f * pulse) * power;
             pose.pushPose();
             pose.translate(bell.x * width, (bell.recess - 0.5) * part.height() + 0.015, bell.z * width);
             var transform = pose.last();

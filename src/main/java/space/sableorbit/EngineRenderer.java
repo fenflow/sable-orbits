@@ -45,7 +45,7 @@ final class EngineRenderer implements BlockEntityRenderer<EngineTile> {
             double distanceSquared = camera.pos.distanceToSqr(worldCenter);
             float time = (level.getGameTime() % 24000) + tick;
             if (EngineEffects.atmospheric(level)) EngineEffects.flares(tile, pose, buffers, camera, hullPose, time, distanceSquared);
-            else EnginePlume.render(part, pose, buffers, time, tile.getBlockPos().hashCode() & 255, distanceSquared);
+            else EnginePlume.render(part, pose, buffers, time, tile.getBlockPos().hashCode() & 255, distanceSquared, tile.power());
         }
         pose.popPose();
     }
