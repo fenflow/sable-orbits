@@ -30,6 +30,7 @@ neoForge.runs {
 repositories { mavenCentral() }
 apply from: 'gradle/oracle-index.gradle'
 tasks.jar {
+    from('LICENSE') { into 'META-INF' }
     exclude 'space/sableorbit/StationGameTests*.class', 'data/sableorbits/structure/empty.nbt'
 }
 neoForge.runs {
