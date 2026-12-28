@@ -4,7 +4,7 @@ plugins {
 }
 if (providers.gradleProperty('flightWorld').isPresent()) layout.buildDirectory = file('build/flightTest')
 group = 'space.sableorbit'
-version = '0.3.0'
+version = '3.0.1'
 base.archivesName = 'sable-orbits'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 neoForge {
