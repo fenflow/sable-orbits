@@ -13,10 +13,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.Slice;
 import space.sableorbit.Attitude;
 import space.sableorbit.BodyBox;
@@ -25,7 +24,8 @@ import space.sableorbit.BodyBox;
 abstract class BodyCollisionMixin {
     // Sable normally redirects the separating impulse along the walker's up axis.
     // In EVA keep the surface normal even when the swimmer is facing into a corner.
-    @ModifyConstant(method="collide", constant=@Constant(doubleValue=.8))
+    @ModifyExpressionValue(method="collide", at=@At(value="FIELD", opcode=Opcodes.GETSTATIC,
+        target="Ldev/ryanhcode/sable/sublevel/entity_collision/SubLevelCollisionConstants;WALKABLE_SLOPE_MIN_DOT:D"))
     private static double alignWalkingContact(double threshold, Entity entity) {
         return entity instanceof Player player && Attitude.free(player) ? 2 : threshold;
     }

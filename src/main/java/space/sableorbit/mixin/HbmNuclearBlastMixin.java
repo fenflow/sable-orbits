@@ -13,8 +13,9 @@ import space.sableorbit.BlastPressure;
 abstract class HbmNuclearBlastMixin {
     @Unique private static final String sableorbits$waveEmitted = "sableorbits_nuclear_wave_emitted";
 
-    @Inject(method = "tick", at = @At(value = "INVOKE",
-        target = "Lcom/hbm/explosion/SubLevelBlasts;crater(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/phys/Vec3;D)V"))
+    // Continuum 1.0.9 defers the crater to an exclusive server tick task.
+    @Inject(method = {"tick", "lambda$tick$3"}, at = @At(value = "INVOKE",
+        target = "Lcom/hbm/explosion/SubLevelBlasts;crater(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/phys/Vec3;D)V"), allow = 1)
     private void emitPressureWave(CallbackInfo ci) {
         var blast = (EntityNukeExplosionMK5)(Object)this;
         var data = blast.getPersistentData();

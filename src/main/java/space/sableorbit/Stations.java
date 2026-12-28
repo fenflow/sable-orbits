@@ -15,6 +15,7 @@ import org.joml.Vector3d;
 import java.util.*;
 
 final class Stations {
+    static final double REENTRY_DISTANCE_SQUARED = 256 * 256;
     private static final Map<ServerSubLevel, Long> ascentRetry = new WeakHashMap<>();
     static final dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType<String> TICKET =
         dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType.create(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("sableorbits","station"),com.mojang.serialization.Codec.STRING);
@@ -302,9 +303,9 @@ final class Stations {
         return nearest == null ? null : nativeStation(nearest);
     }
 
-    private record Neighbor(ServerSubLevel plot, double distanceSquared) {}
+    record Neighbor(ServerSubLevel plot, double distanceSquared) {}
 
-    private static Neighbor closestPlot(ServerPlayer player, List<ServerSubLevel> plots) {
+    static Neighbor closestPlot(ServerPlayer player, List<ServerSubLevel> plots) {
         ServerSubLevel nearest = null;
         double best = Double.POSITIVE_INFINITY;
         for (var part : plots) {
@@ -319,6 +320,7 @@ final class Stations {
 
     static void playerFall(ServerPlayer player) {
         if (LooseStations.recover(player)) return;
+        if (StationLogin.deferReentry(player)) return;
         if (player.getVehicle() instanceof StationDock) return;
         var level = player.serverLevel();
         var plots = loaded(level);
@@ -333,7 +335,7 @@ final class Stations {
         } else if (LooseStations.reenterVacant(player)) {
             return;
         }
-        if (neighbor.distanceSquared() > 256 * 256 && player.getPersistentData().contains("sableorbits_body")) {
+        if (neighbor.distanceSquared() > REENTRY_DISTANCE_SQUARED && player.getPersistentData().contains("sableorbits_body")) {
             var body = com.ntmspace.world.SolarSystem.body(player.getPersistentData().getString("sableorbits_body"));
             if (body != null && Orbit.isLandable(body)) SpaceTeleporter.teleport(player, Orbit.levelOf(body), player.getX(), 800, player.getZ(), false);
         }

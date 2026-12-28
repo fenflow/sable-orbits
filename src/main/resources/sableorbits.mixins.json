@@ -12,7 +12,7 @@
     "CabinGravityMixin", "DecompressionMixin", "ExhaustClipMixin", "VentRoomBoundsMixin", "VentVolumeMixin",
     "AtmosphereHandlerMixin", "AtmosphereTopologyMixin", "AttitudeMovementMixin",
     "BodyGeometryMixin", "BodyCollisionMixin", "DeckTravelMixin", "DeckMoveControlMixin", "DeckNavigationMixin", "DeckPathBoundsMixin", "DeckBoatMixin", "SeatDismountMixin",
-    "OrbitEntityMixin", "ServerAccess", "OrbitLevelLookupMixin", "ParkingUnloadsMixin", "VoidTerrainMixin", "StationAddressMixin", "EvaFrictionMixin", "EvaPlayerMixin", "EvaPacketMixin",
+    "OrbitEntityMixin", "ServerAccess", "OrbitLevelLookupMixin", "StationLoginMixin", "ParkingUnloadsMixin", "VoidTerrainMixin", "StationAddressMixin", "EvaFrictionMixin", "EvaPlayerMixin", "EvaPacketMixin",
     "SnowballOriginMixin", "PlayerDropMixin", "FlightVelocityMixin", "FlightRollbackTravelMixin", "FlightRollbackJoinMixin", "FlightRollbackMountMixin", "TransferChunkAccess",
     "LaunchMixin", "ShotMixin", "OrbitalItemGravityMixin", "ItemMotionMixin",
     "VacuumDragMixin", "FireballMotionMixin", "FireworkMotionMixin", "FishingGravityMixin",

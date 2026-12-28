@@ -89,6 +89,7 @@ public final class Boarding {
     static void forget(ServerPlayer player) { pending.remove(player); }
 
     public static void cancelForTeleport(ServerPlayer player) {
+        StationLogin.forget(player);
         var arrival = pending.remove(player);
         if (arrival != null && player.connection.hasChannel(Cancel.TYPE))
             PacketDistributor.sendToPlayer(player, new Cancel(arrival.target.ticket));

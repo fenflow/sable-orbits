@@ -69,6 +69,7 @@ public class SableOrbits {
                 Stations.forgetSky(player);
                 LooseStations.forget(player);
                 LegacyCrew.forget(player);
+                StationLogin.forget(player);
                 Boarding.forget(player);
                 Spacewalk.forget(player);
                 Attitude.reset(player);

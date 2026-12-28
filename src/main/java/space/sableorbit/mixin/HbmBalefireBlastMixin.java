@@ -15,8 +15,9 @@ abstract class HbmBalefireBlastMixin {
     @Unique private static final ResourceLocation sableorbits$antimatter =
         ResourceLocation.fromNamespaceAndPath("ntmspace", "antimatter");
 
-    @Inject(method = "tick", at = @At(value = "INVOKE",
-        target = "Lcom/hbm/explosion/SubLevelBlasts;crater(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/phys/Vec3;D)V"))
+    // Continuum 1.0.9 defers the crater to an exclusive server tick task.
+    @Inject(method = {"tick", "lambda$tick$0"}, at = @At(value = "INVOKE",
+        target = "Lcom/hbm/explosion/SubLevelBlasts;crater(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/phys/Vec3;D)V"), allow = 1)
     private void applyPressure(CallbackInfo ci) {
         var blast = (EntityBalefire)(Object)this;
         var source = Owners.sourceOf(blast);

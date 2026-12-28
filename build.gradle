@@ -8,7 +8,7 @@ version = '0.3.0'
 base.archivesName = 'sable-orbits'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 neoForge {
-    version = '21.1.265'
+    version = '21.1.268'
     parchment {
         mappingsVersion = '2024.11.17'
         minecraftVersion = '1.21.1'
@@ -20,7 +20,9 @@ dependencies {
         '.deps/META-INF/jarjar/sable-companion-common-1.21.1-1.6.0.jar')
     compileOnly files('.deps/guideme-21.1.22.jar', '.deps/oracle_index-neoforge-1.4.1.jar')
     compileOnly files('.deps/create.jar')
-    compileOnly fileTree('.deps/META-INF/jarjar') { include 'ponder-*.jar', '*simulated.simulated*.jar', 'veil-*.jar' }
+    compileOnly files('.deps/META-INF/jarjar/veil-neoforge-1.21.1-4.6.0.jar',
+        '.deps/META-INF/jarjar/dev.simulated_team.simulated.simulated-neoforge-1.21.1-1.3.3.jar',
+        '.deps/META-INF/jarjar/ponder-neoforge-1.0.82+mc1.21.1.jar')
 }
 
 neoForge.runs {
